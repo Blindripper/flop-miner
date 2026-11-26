@@ -1,0 +1,15 @@
+[Unit]
+Description=FLOP testnet hardware agent
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/flop-control
+ExecStart=/usr/bin/python3 -u /opt/flop-control/server.py --config /etc/flop-control/agent.json
+Restart=on-failure
+RestartSec=15
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

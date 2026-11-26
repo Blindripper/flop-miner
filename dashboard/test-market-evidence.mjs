@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import {verifySettlement} from './market-evidence.mjs';
+const paid=2n**127n+1n;
+const row={settledBlockHash:'hash',modelHash:'model',channelId:'channel',miner:'miner',agent:'buyer',minerPaid:String(paid),aggregateGn:'123',settledBlock:10};
+const channel={modelHash:'model',miner:'miner',agent:'buyer'};
+const event={section:'computeChannel',method:'Settled',names:['channel_id','miner_paid','burned','aggregate_gn','cooperative'],data:['channel','0x'+paid.toString(16),0,123,true]};
+const batch={hash:'hash',timestamp:1795722000000,events:[{...event,section:'balances'},event]};
+assert.equal(verifySettlement(row,channel,batch).paid_raw,String(paid));
+assert.equal(verifySettlement(row,channel,batch).id,'hash:1');
+for(const wrong of [{minerPaid:'1'},{aggregateGn:'124'},{settledBlockHash:'fork'},{modelHash:'wrong'},{miner:'other'},{agent:'other'}])assert.equal(verifySettlement({...row,...wrong},channel,batch),null);
+assert.equal(verifySettlement(row,channel,{...batch,events:[{...event,method:'Opened'}]}),null);
+assert.equal(verifySettlement({...row,minerPaid:String(2n**128n)},channel,{...batch,events:[{...event,data:['channel',String(2n**128n),0,123,true]}]}),null);
+assert.equal(verifySettlement({...row,agent:'miner'},{...channel,agent:'miner'},batch).self_trade,true);
+console.log('Settlement evidence: exact u128, actual event index, identity/fork/amount/method rejection and self-trade classification passed.');

@@ -1,0 +1,6 @@
+{
+  "mode": "agent",
+  "network": "testnet",
+  "port": 8766,
+  "agent_token_file": "/etc/flop-control/agent-token"
+}

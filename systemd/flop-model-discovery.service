@@ -1,0 +1,15 @@
+[Unit]
+Description=FLOP testnet model discovery and guarded selection
+After=network-online.target flop-agent.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/flop-control
+ExecStart=/usr/bin/python3 -u /opt/flop-control/model_discovery.py
+Restart=on-failure
+RestartSec=30
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

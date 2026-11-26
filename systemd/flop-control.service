@@ -1,0 +1,17 @@
+[Unit]
+Description=FLOP testnet private dashboard
+After=network-online.target flop-agent.service
+
+[Service]
+Type=simple
+User=flopdash
+Group=flopdash
+WorkingDirectory=/opt/flop-control
+ExecStart=/usr/bin/python3 -u /opt/flop-control/server.py --config /etc/flop-control/dashboard.json
+Restart=on-failure
+RestartSec=15
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

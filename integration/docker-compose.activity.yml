@@ -1,0 +1,8 @@
+services:
+  backend:
+    entrypoint: ["python3", "-u", "/opt/flop-toploc/backend_activity.py"]
+    volumes:
+      - type: bind
+        source: /opt/flop-testnet/backend_activity.py
+        target: /opt/flop-toploc/backend_activity.py
+        read_only: true

@@ -1,0 +1,16 @@
+[Unit]
+Description=FLOP testnet isolated GPU model qualification
+After=network-online.target flop-model-discovery.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/flop-control
+ExecStart=/usr/bin/python3 -u /opt/flop-control/model_qualification.py
+Restart=on-failure
+RestartSec=30
+UMask=0077
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
