@@ -3,6 +3,8 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock
 from unittest.mock import patch
 import model_market as market
 import miner_runtime as runtime
@@ -18,6 +20,43 @@ def model(h=H):
 
 
 class TestModelMarket(unittest.TestCase):
+    def test_paused_market_scans_chain_without_querying_gpu(self):
+        for known in [{'name':'RTX 5080','memory_mib':16303},{}]:
+            saved={'admission-control.json':{'enabled':False},'model-market.json':{'gpu':known}}
+            cache=Mock();cache.checkpoint.return_value=None
+            cache.accept.return_value={'records':[],'complete':True,'coverage':{'remaining_blocks':0}}
+            with self.subTest(known=known),patch.object(runtime,'command',return_value=SimpleNamespace(returncode=0,stdout='{}')) as command,patch.object(runtime,'persist'),patch.object(runtime,'read_json',side_effect=lambda n,fallback=None:saved.get(n,fallback)),patch.object(market,'build',return_value={}) as build:
+                if known:
+                    data=market.collect_batch({'FLOP_CLI':'pinned'},cache,{},{},{},[])
+                    self.assertTrue(data['gpu_identity_cached'])
+                    self.assertEqual(build.call_args.args[-1],known)
+                else:
+                    with self.assertRaises(RuntimeError):market.collect_batch({'FLOP_CLI':'pinned'},cache,{},{},{},[])
+                self.assertEqual(command.call_count,1)
+                self.assertEqual(command.call_args.args[0][0],'docker')
+
+    def test_failed_scan_disables_cached_complete_window(self):
+        saved={'genesis':runtime.GENESIS,'complete_24h':True,'checked_epoch':NOW,'models':[]}
+        values={'model-market.json':saved,'model-discovery-health.json':{'ok':False}}
+        with patch.object(runtime,'read_json',side_effect=lambda name,fallback=None:values.get(name,fallback)),patch.object(market.time,'time',return_value=NOW):
+            self.assertFalse(market.public_snapshot()['complete_24h'])
+
+    def test_collect_uses_full_retained_window_not_only_latest_batch(self):
+        row={'id':'event:1','model':H,'time':NOW-5,'gn':'123','paid_raw':'42','agent':'buyer','miner':'seller','self_trade':False}
+        older={**row,'id':'event:2'}
+        chain={'network':'testnet','genesis':runtime.GENESIS,'block':20,'block_hash':'0xhead','chain_time':NOW,
+               'models':[model()],'records':[row],'rejected':0}
+        cache=Mock()
+        cache.checkpoint.return_value=None
+        cache.accept.return_value={'records':[row,older],'complete':True,'coverage':{'remaining_blocks':0}}
+        commands=[SimpleNamespace(returncode=0,stdout=json.dumps(chain)),SimpleNamespace(stdout='RTX 5080, 16303')]
+        with patch.object(runtime,'command',side_effect=commands),patch.object(runtime,'persist') as persist,patch.object(runtime,'read_json',return_value={}),patch.object(runtime,'env',return_value={}),patch.object(market,'qualifications',return_value={}),patch.object(market.time,'time',return_value=NOW):
+            data=market.collect_batch({'FLOP_CLI':'pinned'},cache,{}, {},{},[])
+        self.assertTrue(data['complete_24h'])
+        self.assertEqual(data['verified_receipts'],2)
+        self.assertEqual(data['models'][0]['demand']['24h']['settlements'],2)
+        self.assertEqual(persist.call_args_list[0].args[1]['mode'],'canonical-scan-v1')
+
     def test_gpu_qualification_is_bound_to_device_policy_and_images(self):
         chain={'network':'testnet','genesis':runtime.GENESIS,'block':20,'block_hash':'0xhead','chain_time':NOW,'models':[model()],'records':[]}
         profile={'model_hash':H,'policy_hash':P,'gpu_name':'RTX 5080','gpu_memory_mib':16303,'image_pins':{'cli':'pin'},
@@ -74,3 +113,5 @@ class TestModelMarket(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+

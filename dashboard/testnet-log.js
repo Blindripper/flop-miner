@@ -30,7 +30,7 @@ $('log-source').addEventListener('change',()=>{
 });
 $('log-pause').addEventListener('click',()=>{
  logPaused=!logPaused;++logRequest;clearTimeout(logTimer);
- text('log-pause',logPaused?'Resume':'Pause');$('log-pause').setAttribute('aria-pressed',String(logPaused));
+ text('log-pause',logPaused?'Fortsetzen':'Pausieren');$('log-pause').setAttribute('aria-pressed',String(logPaused));
  if(logPaused){text('log-freshness','Paused');text('log-status','Display paused. The miner continues running.');}
  else refreshMinerLog();
 });

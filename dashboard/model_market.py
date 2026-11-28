@@ -2,17 +2,16 @@
 import concurrent.futures
 from decimal import Decimal
 import json
-import re
 import statistics
 import time
 import urllib.request
 import miner_runtime as runtime
+import rpc_config
+from market_cache import MarketCache
 
 INTERVAL=300
-EXPLORER='https://testnet.flopscan.io'
 MANIFEST='https://flop.network/releases.json'
 GATEWAY='https://gateway.testnet.flop.network'
-HASH=re.compile(r'^0x[0-9a-f]{64}$')
 
 
 def fetch(url):
@@ -22,31 +21,6 @@ def fetch(url):
         data=response.read(8000001)
         if len(data)>8000000:raise ValueError('Response too large')
         return json.loads(data)
-
-
-def tape():
-    rows=[];complete=False;cutoff=time.time()-86400;anchor=None;pages=0
-    for offset in range(0,1500,100):
-        page=fetch(EXPLORER+'/api/settlement-prices?limit=100&offset='+str(offset)+'&observationHead=finalized')
-        if page.get('observationHead')!='finalized' or not isinstance(page.get('data'),list):raise ValueError('Non-finalized tape')
-        page_rows=page['data']
-        pages+=1
-        if anchor is None:anchor=[(r.get('channelId'),r.get('settledBlockHash')) for r in page_rows]
-        for row in page_rows:
-            if isinstance(row.get('settledAt'),(int,float)) and row['settledAt']/1000<cutoff:continue
-            if (isinstance(row,dict) and HASH.fullmatch(str(row.get('modelHash','')))
-                    and HASH.fullmatch(str(row.get('channelId',''))) and row.get('settlementKind')=='settled'):
-                rows.append({k:row.get(k) for k in ['channelId','settledBlock','settledBlockHash','modelHash','miner','agent','minerPaid','aggregateGn']})
-        if not page.get('pagination',{}).get('hasMore'):
-            complete=True;break
-        times=[r.get('settledAt') for r in page_rows if isinstance(r.get('settledAt'),(int,float))]
-        if len(times)==len(page_rows) and times and max(times)/1000<cutoff:
-            complete=True;break
-    if pages>1:
-        check=fetch(EXPLORER+'/api/settlement-prices?limit=100&offset=0&observationHead=finalized')
-        latest=[(r.get('channelId'),r.get('settledBlockHash')) for r in check.get('data',[])]
-        if check.get('observationHead')!='finalized' or latest!=anchor:complete=False
-    return {'network':'testnet','data':rows[:1500],'complete':complete,'fetched_at':runtime.utc()}
 
 
 def amount(raw):
@@ -136,32 +110,54 @@ def build(chain,manifest,catalog,health,previous=None,complete=False,gpu=None,no
         'complete_24h':bool(complete and chain.get('rejected',0)==0),'rejected_records':chain.get('rejected',0),
         'verified_receipts':len(chain.get('records',[])),'accepted_cap':chain.get('accepted_cap'),
         'models':models,'discovered':discovered,'gateway_healthy':gateway_ok,'gpu':gpu,
-        'interval_seconds':INTERVAL,'sources':{'registry':'https://testnet.flop.network/','tape':EXPLORER+'/markets',
+        'interval_seconds':INTERVAL,'sources':{'registry':rpc_config.HTTP_RPC,'tape':rpc_config.HTTP_RPC,
         'manifest':MANIFEST,'catalog':GATEWAY+'/v1/models'},
         'method':'Settled Gₙ and miner payments verified directly against finalized chain events. No global private inference counts; identical buyer/miner addresses excluded. Unscored testnet, no monetary value.'}
 
 
 def collect():
     values=runtime.configuration()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        futures=[pool.submit(fn) for fn in [tape,lambda:fetch(MANIFEST),lambda:fetch(GATEWAY+'/v1/models'),lambda:fetch(GATEWAY+'/health')]]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        futures=[pool.submit(fetch,url) for url in [MANIFEST,GATEWAY+'/v1/models',GATEWAY+'/health']]
         responses=[];errors=[]
-        for label,future,fallback in zip(['tape','manifest','catalog','gateway'],futures,[{'network':'testnet','data':[],'complete':False},{},{},{}]):
+        for label,future in zip(['manifest','catalog','gateway'],futures):
             try:responses.append(future.result())
-            except Exception:responses.append(fallback);errors.append(label)
-        input_data,manifest,catalog,health=responses
+            except Exception:responses.append({});errors.append(label)
+        manifest,catalog,health=responses
+    cache=MarketCache(runtime.ROOT/'model-market-cache.sqlite3',runtime.GENESIS)
+    try:
+        return collect_batch(values,cache,manifest,catalog,health,errors)
+    finally:
+        cache.close()
+
+
+def collect_batch(values,cache,manifest,catalog,health,errors):
+    input_data={'network':'testnet','mode':'canonical-scan-v1','checkpoint':cache.checkpoint()}
     runtime.persist('model-market-input.json',input_data)
     address=runtime.read_json('public-account.json',{}).get('address')
-    args=['docker','run','--rm','--network','host','-v',str(runtime.ROOT/'market-read.mjs')+':/app/market-read.mjs:ro',
+    args=['docker','run','--rm','--network','host','--label','flop.control=testnet-reader','--label','flop.genesis='+runtime.GENESIS,'-e','FLOP_READ_RPC='+rpc_config.DOCKER_HTTP_RPC,'-v',str(runtime.ROOT/'market-read.mjs')+':/app/market-read.mjs:ro',
+        '-v',str(runtime.ROOT/'rpc-readiness.mjs')+':/app/rpc-readiness.mjs:ro',
         '-v',str(runtime.ROOT/'market-evidence.mjs')+':/app/market-evidence.mjs:ro',
+        '-v',str(runtime.ROOT/'market-chain-records.mjs')+':/app/market-chain-records.mjs:ro',
         '-v',str(runtime.ROOT/'model-market-input.json')+':/market-input.json:ro','--entrypoint','node',values['FLOP_CLI'],'/app/market-read.mjs',address]
     result=runtime.command(args,timeout=120)
     if result.returncode:raise RuntimeError('Finalized model market read failed')
     chain=json.loads(result.stdout)
-    measured=runtime.command(['/usr/lib/wsl/lib/nvidia-smi','--query-gpu=name,memory.total','--format=csv,noheader,nounits'],timeout=5)
-    name,mem=measured.stdout.strip().splitlines()[0].rsplit(',',1)
-    gpu={'name':name.strip(),'memory_mib':int(float(mem.strip()))}
-    data=build(chain,manifest,catalog,health,runtime.read_json('model-market.json',{}),input_data['complete'],gpu)
+    cached=cache.accept(chain,time.time())
+    chain['records']=cached['records']
+    previous=runtime.read_json('model-market.json',{})
+    gpu_cached=runtime.read_json('admission-control.json',{}).get('enabled') is False
+    if gpu_cached:
+        gpu=previous.get('gpu',{})
+        if not isinstance(gpu.get('name'),str) or not gpu['name'] or type(gpu.get('memory_mib')) is not int or gpu['memory_mib']<=0:
+            raise RuntimeError('Paused miner has no recorded GPU identity; no GPU query while paused')
+    else:
+        measured=runtime.command(['/usr/lib/wsl/lib/nvidia-smi','--query-gpu=name,memory.total','--format=csv,noheader,nounits'],timeout=5)
+        name,mem=measured.stdout.strip().splitlines()[0].rsplit(',',1)
+        gpu={'name':name.strip(),'memory_mib':int(float(mem.strip()))}
+    data=build(chain,manifest,catalog,health,previous,cached['complete'],gpu)
+    data['gpu_identity_cached']=gpu_cached
+    data['coverage']=cached['coverage']
     data['source_errors']=errors
     runtime.persist('model-market.json',data)
     runtime.persist('model-discovery-health.json',{'checked_at':runtime.utc(),'ok':True,'source_errors':errors})
@@ -174,6 +170,8 @@ def public_snapshot():
     public={k:v for k,v in data.items() if k!='discovered'}
     public['stale']=time.time()-data.get('checked_epoch',0)>900
     public['discovery_health']=runtime.read_json('model-discovery-health.json',{})
+    if public['discovery_health'].get('ok') is False:
+        public['complete_24h']=False
     reports=runtime.read_json('model-qualification.json',{})
     if reports.get('genesis')==runtime.GENESIS:
         models=[]

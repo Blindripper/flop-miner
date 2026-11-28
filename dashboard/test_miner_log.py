@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 import subprocess
+import datetime as dt
 import unittest
 from unittest.mock import patch
 import miner_log
@@ -16,7 +17,7 @@ class TestMinerLog(unittest.TestCase):
         for secret in [*values.values(),'unexpected-token','\x1b']:
             self.assertNotIn(secret,result)
         self.assertLessEqual(len(result),32000)
-        self.assertIn('[private]',result)
+        self.assertIn('[privat]',result)
 
     def test_only_fixed_testnet_container_is_read_and_result_cached(self):
         results=[SimpleNamespace(returncode=0,stdout='2026-11-26T19:00:00Z Worker message\n'),
@@ -46,6 +47,31 @@ class TestMinerLog(unittest.TestCase):
         with patch.object(miner_log.subprocess,'run') as run:
             miner_log.run(['docker','logs','fixed-name'])
             self.assertEqual(run.call_args.kwargs['stderr'],subprocess.STDOUT)
+
+    def test_empty_admission_journal_still_explains_current_retry_and_scrubs_secrets(self):
+        watch={'state':'cooldown','detail':'Wartefrist token-to-redact',
+               'checked_at':dt.datetime.now(dt.timezone.utc).isoformat()}
+        sponsor={'checked_at':'2026-11-27T08:56:44+00:00','reason':'auto_miner_cap_full',
+                 'http_status':429,'attempts':8,'retry_at':1795773404}
+        results=[SimpleNamespace(returncode=0,stdout='-- No entries --\n'),
+                 SimpleNamespace(returncode=0,stdout='active\n')]
+        with patch.object(miner_log.miner_runtime,'configuration',return_value={'SESSION_AUTH_TOKEN':'token-to-redact'}), \
+             patch.object(miner_log.miner_runtime,'read_json',side_effect=[watch,sponsor]), \
+             patch.object(miner_log,'run',side_effect=results):
+            result=miner_log.snapshot('admission')
+        self.assertTrue(result['available'])
+        self.assertEqual(result['state'],'active')
+        self.assertIn('cooldown',result['text'])
+        self.assertIn('HTTP 429',result['text'])
+        self.assertIn('27.11.2026 10:56:44 CET',result['text'])
+        self.assertIn('No journal entries',result['text'])
+        self.assertNotIn('-- No entries --',result['text'])
+        self.assertNotIn('token-to-redact',result['text'])
+
+    def test_active_service_with_old_observation_is_not_presented_as_current_progress(self):
+        with patch.object(miner_log.miner_runtime,'read_json',side_effect=[
+                {'state':'cooldown','checked_at':'2020-01-01T00:00:00+00:00'},{}]):
+            self.assertIn('check is stale',miner_log.admission_status())
 
 
 if __name__=='__main__':unittest.main()

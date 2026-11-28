@@ -12,6 +12,10 @@ Restart=on-failure
 RestartSec=15
 UMask=0077
 NoNewPrivileges=true
+ProtectSystem=strict
+StateDirectory=flop-control
+StateDirectoryMode=0750
+Environment=PYTHONDONTWRITEBYTECODE=1
 
 [Install]
 WantedBy=multi-user.target

@@ -19,7 +19,7 @@ SHA=re.compile(r'^[0-9a-f]{40}$')
 
 def state(model_hash,status,detail,**fields):
     result=runtime.read_json('model-qualification.json',{'genesis':runtime.GENESIS,'models':{}})
-    if result.get('genesis')!=runtime.GENESIS:raise RuntimeError('Qualification store belongs to another network')
+    if result.get('genesis')!=runtime.GENESIS:raise RuntimeError('Fremder Qualifikationsspeicher')
     previous=result['models'].get(model_hash,{})
     result['models'][model_hash]={**previous,**fields,'status':status,'detail':detail,'checked_at':runtime.utc()}
     runtime.persist('model-qualification.json',result)
@@ -42,7 +42,7 @@ def memory_floor(config,weights_bytes,context):
     layers=int(config['num_hidden_layers']);heads=int(config['num_attention_heads'])
     kv=int(config.get('num_key_value_heads',heads));dim=int(config.get('head_dim',int(config['hidden_size'])//heads))
     if not 0<layers<=256 or not 0<kv<=heads<=256 or not 0<dim<=1024 or not 0<context<=262144 or weights_bytes<=0:
-        raise ValueError('Implausible memory profile')
+        raise ValueError('Unplausibles Speicherprofil')
     cache=2*layers*kv*dim*context*2  # K + V, full context, BF16; excludes extra runtime overhead.
     return {'weights_bytes':weights_bytes,'kv_bytes':cache,'lower_bound_mib':(weights_bytes+cache)/2**20}
 
@@ -108,7 +108,7 @@ def checkpoint(model,profile):
         complete=all(Path(f).name==f and (path/f).is_file() for f in files)
     if not complete:
         if shutil.disk_usage(runtime.ROOT).free<profile['weights_bytes']+2*1024**3:raise RuntimeError('Insufficient space for checkpoint')
-        state(model['hash'],'downloading','Downloading the exactly pinned checkpoint. GPU approval is still pending.')
+        state(model['hash'],'downloading','Lade den exakt gepinnten Checkpoint. Noch keine GPU-Zulassung.')
         result=runtime.command(['bash',str(runtime.ROOT/'fetch-model.sh'),profile['repo'],profile['revision'],str(path),'--resume'],1800)
         if result.returncode:raise RuntimeError('Checkpoint download unconfirmed')
     return path
@@ -130,7 +130,7 @@ def probe(model,profile,path,gpu):
         fields['GPU_MEMORY_UTILIZATION']=utilization
         envfile=runtime.ROOT/'model-probe.env'
         envfile.write_text('\n'.join(k+'='+v for k,v in fields.items())+'\n',encoding='utf-8');envfile.chmod(0o600)
-        state(model['hash'],'testing',f'Real BF16 GPU test with {profile["context"]:,} tokens and {float(utilization)*100:.0f} % memory budget.')
+        state(model['hash'],'testing',f'Echter BF16-GPU-Test mit {profile["context"]:,} Tokens und {float(utilization)*100:.0f} % Speicherbudget.')
         result=runtime.command(['docker','run','-d','--name',model_recovery.PROBE,'--label','flop.control=testnet-qualification',
             '--label','flop.genesis='+runtime.GENESIS,'--network','none','--gpus','all','--shm-size','16g',
             '--env-file',str(envfile),'-v',str(path)+':/models/checkpoint:ro',pins['miner-vllm-toploc']],30)
@@ -148,7 +148,7 @@ def probe(model,profile,path,gpu):
             time.sleep(2)
         if not healthy:
             logs=runtime.command(['docker','logs','--tail','120',model_recovery.PROBE],8)
-            text=(logs.stdout+'\n'+logs.stderr).replace(api_key,'[private]')
+            text=(logs.stdout+'\n'+logs.stderr).replace(api_key,'[privat]')
             diagnostics=runtime.read_json('model-qualification-evidence.json',{})
             diagnostics[model['hash']]={'checked_at':runtime.utc(),'memory_utilization':utilization,
                 'model_hash':model['hash'],'context':profile['context'],'log_tail':text[-30000:]}
@@ -179,13 +179,13 @@ def run_one(model,profile,gpu):
     if not runtime.read_json('admission-control.json',{}).get('enabled'):
         return state(model['hash'],'queued','Miner is paused; GPU testing will not start services against this instruction.')
     safe,reason=model_switch.safe_window(runtime.chain_read(),model_switch.container_state())
-    if not safe:return state(model['hash'],'queued','GPU test awaiting a free maintenance window: '+reason)
+    if not safe:return state(model['hash'],'queued','GPU-Test wartet auf freies Wartungsfenster: '+reason)
     path=checkpoint(model,profile)
     with (runtime.ROOT/'operation.lock').open('a') as lock:
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:return state(model['hash'],'queued','Another miner action is running; GPU test is waiting.')
         safe,reason=model_switch.safe_window(runtime.chain_read(force=True),model_switch.container_state())
-        if not safe:return state(model['hash'],'queued','GPU test awaiting a free maintenance window: '+reason)
+        if not safe:return state(model['hash'],'queued','GPU-Test wartet auf freies Wartungsfenster: '+reason)
         fallback=model_recovery.capture()
         model_recovery.start_transaction(fallback,model['hash'],kind='qualification')
         result=None
@@ -197,7 +197,7 @@ def run_one(model,profile,gpu):
             model_recovery.restore()
         if result.get('certificate'):
             registry=runtime.read_json('qualified-models.json',{'genesis':runtime.GENESIS,'models':{}})
-            if registry.get('genesis')!=runtime.GENESIS:raise RuntimeError('Qualification store belongs to another network')
+            if registry.get('genesis')!=runtime.GENESIS:raise RuntimeError('Fremder Qualifikationsspeicher')
             registry['models'][model['hash']]=result['certificate'];runtime.persist('qualified-models.json',registry)
         return state(model['hash'],result['status'],result['detail'])
 

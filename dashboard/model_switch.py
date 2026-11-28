@@ -16,7 +16,7 @@ def approved_profile(values):
         return None  # Existing independently reviewed installation.
     path=runtime.ROOT/'qualified-models.json'
     if not path.is_file() or path.stat().st_mode&0o077 or path.stat().st_uid!=0:
-        raise RuntimeError('Local model qualification missing or file permissions inappropriate.')
+        raise RuntimeError('Local model qualification is missing or file permissions are inappropriate.')
     registry=runtime.read_json('qualified-models.json',{})
     q=registry.get('models',{}).get(h,{})
     preflight=q.get('preflight',{})
@@ -28,7 +28,7 @@ def approved_profile(values):
         raise RuntimeError('Model, policy, profile or GPU qualification receipt is not locally qualified.')
     checkpoint=Path(values.get('MODEL_CHECKPOINT_DIR','')).resolve()
     if not checkpoint.is_relative_to((runtime.ROOT/'models').resolve()) or not checkpoint.is_dir():
-        raise RuntimeError('Qualified checkpoint missing from private model directory.')
+        raise RuntimeError('Qualified checkpoint missing from the private model directory.')
     return q
 
 
@@ -43,11 +43,11 @@ def safe_window(chain,worker,now=None):
     if not chain or chain.get('genesis')!=runtime.GENESIS:
         return False,'Fresh finalized chain state unavailable.'
     if chain.get('obligations')!=0 or chain.get('activeReservations')!=0 or chain.get('forwardChannels')!=0:
-        return False,'Open or unknown sessions, reservations or forward commitments.'
+        return False,'Offene oder unknowne Sessions, Reservierungen oder Forward-Verpflichtungen.'
     if worker.get('Running') is not False:
         return False,'Worker is running. This Mode-A package has no safe automatic drain; switching awaits a free maintenance window.'
     try:finished=dt.datetime.fromisoformat(worker['FinishedAt'].replace('Z','+00:00')).timestamp()
-    except (KeyError,ValueError):return False,'Worker shutdown time unknown.'
+    except (KeyError,ValueError):return False,'Zeitpunkt des Worker-Stopps ist unknown.'
     if now-finished<180:return False,'Waiting for old offers to expire after worker shutdown.'
     marker=runtime.read_json('model-stopped-window.json',{})
     if marker.get('finished_at')!=worker['FinishedAt']:
@@ -68,7 +68,7 @@ def replace_fields(original,fields):
     for line in original.splitlines():
         key=line.split('=',1)[0]
         if key in fields:
-            if key in seen:raise RuntimeError('Duplicate model field in miner.env')
+            if key in seen:raise RuntimeError('Doppeltes Modellfeld in miner.env')
             line=key+'='+fields[key];seen.add(key)
         lines.append(line)
     lines.extend(key+'='+value for key,value in fields.items() if key not in seen)

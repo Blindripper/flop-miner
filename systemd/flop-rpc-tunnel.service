@@ -1,0 +1,15 @@
+[Unit]
+Description=Private FLOP Testnet observer RPC tunnel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/ssh -N -T -i /etc/flop-control/rpc-tunnel-key -o UserKnownHostsFile=/etc/flop-control/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o IdentitiesOnly=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -L 127.0.0.1:19944:127.0.0.1:19945 flop-rpc@observer.example.invalid
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

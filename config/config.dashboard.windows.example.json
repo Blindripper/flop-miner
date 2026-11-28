@@ -1,0 +1,12 @@
+{
+  "mode": "dashboard",
+  "network": "testnet",
+  "port": 8765,
+  "agent_url": "http://127.0.0.1:18766",
+  "agent_token_file": "/etc/flop-control/agent-token",
+  "windows_url": "http://127.0.0.1:18768",
+  "windows_token_file": "/etc/flop-control/windows-agent-token",
+  "host_cache_file": "/var/lib/flop-control/last-host.json",
+  "allowed_logins": ["operator@example.com"],
+  "public_origin": "https://miner.example.ts.net:9443"
+}

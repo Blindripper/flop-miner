@@ -37,7 +37,7 @@ def tick():
         note('unknown','Finalized registration state currently unavailable; no new request.')
         return
     if chain.get('miner'):
-        if int((chain.get('balance') or {}).get('data',{}).get('free',0))<=0:
+        if runtime.free_balance(chain)<=0:
             note('funding','Registered; fee funding unconfirmed. Worker will not start.')
             return
         observed=runtime.observe(server.curl_json)

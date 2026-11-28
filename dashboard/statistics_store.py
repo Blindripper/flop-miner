@@ -222,12 +222,23 @@ def save_sample(db, now, util, temp, power, elapsed, energy, worker):
       (minute, 1, util, util, temp, power, energy, elapsed if worker else 0, elapsed))
 
 
+def gpu_sampling_paused():
+    import miner_runtime
+    return (miner_runtime.read_json('admission-control.json', {}).get('enabled') is False
+            and SERVICE.get('worker', {}).get('running') is not True
+            and SERVICE.get('backend', {}).get('running') is not True)
+
+
 def sample_loop():
     global ERROR
     previous = None
     while True:
         started = time.monotonic()
         try:
+            if gpu_sampling_paused():
+                previous = None  # Never bridge the pause with invented energy/uptime.
+                time.sleep(2)
+                continue
             result = subprocess.run(['/usr/lib/wsl/lib/nvidia-smi',
                 '--query-gpu=utilization.gpu,temperature.gpu,power.draw', '--format=csv,noheader,nounits'],
                 capture_output=True, text=True, timeout=4)
@@ -307,7 +318,7 @@ def summary(address):
         'history_start': events[-1]['time'] if events else None, 'checked_at': dt.datetime.now(dt.timezone.utc).isoformat(),
         'address': address, 'public_key': public_key(address) if address else None, 'token_decimals': 18,
         'reward_evidence': 'Worker log receipt for the Settled event; not independently verified on-chain by this dashboard.',
-        'reward_value': 'Testnet FLOP has no monetary value. Unscored launch; no mainnet projection.',
+        'reward_value': 'Testnet-FLOP haben keinen Geldwert. Auftakt ohne Wertung; keine Mainnet-Prognose.',
         'totals': {'turns': len(turns), 'opened': sum(e['kind']=='opened' for e in events), 'settlements': len(settled),
             'errors': sum(e['kind']=='error' for e in events), 'gn': str(sum(int(e['gn']) for e in turns)),
             'paid_raw': str(total_raw), 'paid_flop': amount(total_raw),

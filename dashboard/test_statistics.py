@@ -10,6 +10,18 @@ import statistics_store as store
 
 
 class TestStatistics(unittest.TestCase):
+    def test_paused_sampler_does_not_query_gpu_or_write_zero_samples(self):
+        import miner_runtime
+        with patch.object(miner_runtime,'read_json',return_value={'enabled':False}),patch.object(store,'SERVICE',{}),patch.object(store.subprocess,'run') as run,patch.object(store,'connection') as connection,patch.object(store.time,'sleep',side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):store.sample_loop()
+            run.assert_not_called();connection.assert_not_called()
+
+    def test_running_container_keeps_statistics_sampling_even_if_stop_was_blocked(self):
+        import miner_runtime
+        for enabled,services,paused in [(False,{},True),(False,{'worker':{'running':False},'backend':{'running':False}},True),(False,{'worker':{'running':True}},False),(False,{'backend':{'running':True}},False),(True,{},False)]:
+            with self.subTest(enabled=enabled,services=services),patch.object(miner_runtime,'read_json',return_value={'enabled':enabled}),patch.object(store,'SERVICE',services):
+                self.assertEqual(store.gpu_sampling_paused(),paused)
+
     def test_duplicate_receipt_and_uint128_are_exact(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(store.threading.Thread, 'start'):
             store.init(Path(directory)/'testnet.sqlite3')

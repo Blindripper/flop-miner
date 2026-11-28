@@ -2,6 +2,10 @@
 
 Discovery reads the official release manifest, finalized model registry, gateway catalog and settlement market every five minutes. It verifies receipts against finalized chain events and excludes buyer/miner self-trades. Exact u128 values remain decimal strings.
 
+The source is the configured private archival observer, never a public-RPC fallback. An atomic schema/genesis-bound SQLite cache retains a rolling 24-hour window with no fixed total receipt-count limit. It scans at most 2,048 finalized blocks per portion, including empty blocks, with bounded read-only RPC batches. Contiguous block/hash checkpoints survive restarts. Catch-up continues after one second; a caught-up scanner waits five minutes. See [PRIVATE-RPC.md](PRIVATE-RPC.md).
+
+The GUI exposes `coverage.through_block`, `target_block` and `remaining_blocks`. A partial window, source error, invalid historical proof, gap or stale observation blocks demand-based automatic decisions. A model's provider count, registered capacity and total task counters do not represent customer demand. Different buyer/miner addresses do not prove independent economic ownership.
+
 The GPU qualifier checks a revision-pinned checkpoint, published decode policy, full context window and a BF16 weights/KV memory lower bound before downloading a candidate. A candidate that fits receives an isolated, signerless GPU/TOPLOC test during a free maintenance window. Qualification is not network calibration.
 
 Automatic selection starts disabled. It requires a locally qualified alternative, complete fresh data, at least five settlements, three buyers and two miners in the 24-hour window, at least 25% estimated fee advantage, three distinct discovery observations and six hours since the previous switch.

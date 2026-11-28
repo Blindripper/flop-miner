@@ -12,6 +12,60 @@ class TestMinerControls(unittest.TestCase):
         from test_support import root_owned_fixtures
         root_owned_fixtures(self)
 
+    def test_chain_free_balance_handles_real_u128_formats_exactly(self):
+        real='0x000000000000000d8d726b7177a80000'
+        for value,expected in [(real,int(real,16)),(str(2**128-1),2**128-1),(7,7),('0007',7),('0x00',0),(0,0)]:
+            with self.subTest(value=value):
+                self.assertEqual(runtime.free_balance({'balance':{'data':{'free':value}}}),expected)
+        for value in [True,-1,1.5,None,'-1','garbage','0x']:
+            with self.subTest(invalid=value),self.assertRaises(ValueError):
+                runtime.free_balance({'balance':{'data':{'free':value}}})
+
+    @unittest.skipIf(os.name=='nt','Linux agent file lock')
+    def test_paused_automatic_recovery_never_starts_a_backend(self):
+        with tempfile.TemporaryDirectory() as directory,patch.object(runtime,'ROOT',Path(directory)),patch.object(runtime,'command') as command,patch('model_recovery.recover_pending') as recover:
+            runtime.persist('admission-control.json',{'enabled':False})
+            runtime.LOCK.acquire();runtime.execute('model-recover')
+            recover.assert_not_called();command.assert_not_called()
+            self.assertFalse(runtime.OPERATION['ok'])
+
+    def test_cache_release_is_wsl_only_and_flushes_before_release(self):
+        from types import SimpleNamespace
+        with patch.object(runtime.platform,'release',return_value='native-linux'), patch.object(runtime,'command') as command:
+            self.assertIsNone(runtime.release_idle_memory())
+            command.assert_not_called()
+        with patch.object(runtime.platform,'release',return_value='6.6-microsoft-standard-WSL2'), patch.object(runtime,'command',return_value=SimpleNamespace(returncode=0)) as command:
+            self.assertTrue(runtime.release_idle_memory())
+            self.assertEqual([c.args[0] for c in command.call_args_list],[['sync'],['sysctl','-w','vm.drop_caches=3']])
+
+    def test_failed_flush_does_not_drop_caches(self):
+        from types import SimpleNamespace
+        with patch.object(runtime.platform,'release',return_value='microsoft'), patch.object(runtime,'command',return_value=SimpleNamespace(returncode=1)) as command:
+            self.assertFalse(runtime.release_idle_memory())
+            command.assert_called_once_with(['sync'],15)
+        with patch.object(runtime.platform,'release',return_value='microsoft'), patch.object(runtime,'command',side_effect=OSError):
+            self.assertFalse(runtime.release_idle_memory())
+
+    @unittest.skipIf(os.name=='nt','Linux agent file lock')
+    def test_stop_releases_memory_only_after_confirmed_container_stop(self):
+        from types import SimpleNamespace
+        for chain,exitcode,expected_release in [(None,0,False),({'obligations':1},0,False),({'obligations':0,'activeReservations':0,'forwardChannels':0},1,False),({'obligations':0,'activeReservations':0,'forwardChannels':0},0,True)]:
+            with self.subTest(chain=chain,exitcode=exitcode), tempfile.TemporaryDirectory() as directory, patch.object(runtime,'ROOT',Path(directory)), patch.object(runtime,'configuration',return_value={}), patch.object(runtime,'chain_read',return_value=chain), patch.object(runtime,'command',return_value=SimpleNamespace(returncode=exitcode)) as command, patch.object(runtime,'release_idle_memory',return_value=True) as release:
+                release.side_effect=lambda: self.assertTrue(command.called) or True
+                runtime.LOCK.acquire();runtime.execute('stop')
+                self.assertEqual(release.call_count,int(expected_release))
+                self.assertEqual(runtime.OPERATION['ok'],expected_release)
+                self.assertFalse(runtime.read_json('admission-control.json')['enabled'])
+
+    @unittest.skipIf(os.name=='nt','Linux agent file lock')
+    def test_failed_memory_release_preserves_confirmed_stop_with_visible_notice(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as directory, patch.object(runtime,'ROOT',Path(directory)), patch.object(runtime,'configuration',return_value={}), patch.object(runtime,'chain_read',return_value={'obligations':0,'activeReservations':0,'forwardChannels':0}), patch.object(runtime,'command',return_value=SimpleNamespace(returncode=0)), patch.object(runtime,'release_idle_memory',return_value=False):
+            runtime.LOCK.acquire();runtime.execute('stop')
+            self.assertTrue(runtime.OPERATION['ok'])
+            self.assertIn('memory release unconfirmed',runtime.OPERATION['phase'])
+            self.assertFalse(runtime.read_json('memory-release.json')['released'])
+
     def test_backend_requires_measured_policy_precision_and_full_profile(self):
         import json
         from types import SimpleNamespace
@@ -53,7 +107,7 @@ class TestMinerControls(unittest.TestCase):
     @unittest.skipIf(os.name == 'nt', 'Linux agent file lock')
     def test_start_without_registration_never_launches_signing_worker(self):
         from types import SimpleNamespace
-        with tempfile.TemporaryDirectory() as directory, patch.object(runtime, 'ROOT', Path(directory)), patch.object(runtime, 'configuration', return_value={}), patch.object(runtime, 'chain_read', return_value={'miner': None, 'balance': {'data': {'free': 0}}}), patch.object(runtime, 'command', return_value=SimpleNamespace(returncode=0)) as command:
+        with tempfile.TemporaryDirectory() as directory, patch.object(runtime, 'ROOT', Path(directory)), patch.object(runtime, 'configuration', return_value={}), patch.object(runtime, 'chain_read', return_value={'miner': None, 'balance': {'data': {'free': 0}}}), patch.object(runtime, 'command', return_value=SimpleNamespace(returncode=0)) as command, patch.object(runtime,'wait_backend',return_value=True):
             runtime.persist('backend-preflight.json', {'passed': True})
             runtime.LOCK.acquire()
             runtime.execute('start')
@@ -87,7 +141,7 @@ class TestMinerControls(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(runtime, 'ROOT', Path(directory)):
             root = Path(directory)
             image = 'ghcr.io/flop-labs/flop-core/cli:v0.1.505@sha256:' + 'a' * 64
-            values = {'FLOP_NETWORK': 'testnet', 'FLOP_RPC': 'wss://testnet.flop.network',
+            values = {'FLOP_NETWORK': 'testnet', 'FLOP_RPC': runtime.rpc_config.WORKER_WS_RPC,
                       'MODEL_HASH': runtime.MODEL, 'DECODE_POLICY_HASH': runtime.POLICY,
                       'COMPOSE_PROJECT_NAME': 'flop-testnet-01', 'SESSION_BIND_IP': '127.0.0.1',
                       'MAX_MODEL_LEN': '40960', 'DA_URL': '', 'FLOP_CLI': image,
@@ -102,6 +156,11 @@ class TestMinerControls(unittest.TestCase):
                 (root/'miner.env').write_text('\n'.join(k + '=' + v for k, v in values.items()))
             write()
             runtime.configuration()
+            values['FLOP_RPC'] = 'wss://testnet.flop.network'
+            write()
+            with self.assertRaises(RuntimeError):
+                runtime.configuration()
+            values['FLOP_RPC'] = runtime.rpc_config.WORKER_WS_RPC
             values['FLOP_NETWORK'] = 'devnet'
             write()
             with self.assertRaises(RuntimeError):

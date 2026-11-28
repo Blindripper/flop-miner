@@ -1,0 +1,9 @@
+{
+  "docker": "C:/Program Files/Docker/Docker/resources/bin/docker.exe",
+  "token_file": "C:/ProgramData/FlopControl/windows-agent-token",
+  "ssh_key": "C:/Users/YourUser/.ssh/flop-control-tunnel",
+  "known_hosts": "C:/Users/YourUser/.ssh/known_hosts",
+  "ssh_target": "operator@dashboard.example.invalid",
+  "pause_marker": "C:/ProgramData/FlopControl/runtime-paused.json",
+  "allow_pause_rng_tunnel": false
+}

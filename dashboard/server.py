@@ -9,6 +9,7 @@ from pathlib import Path
 import secrets
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -59,14 +60,23 @@ def curl_json(url, data=None, token=None, timeout=12):
 
 
 def local_status():
+    miner = miner_runtime.observe(curl_json)
+    gpu_paused = (miner_runtime.read_json('admission-control.json', {}).get('enabled') is False
+                  and miner.get('installed') and not miner.get('error')
+                  and miner.get('worker_running') is False and miner.get('backend_running') is False)
     gpu_bin = shutil.which('nvidia-smi') or '/usr/lib/wsl/lib/nvidia-smi'
-    gpu = run([gpu_bin, '--query-gpu=name,memory.total,memory.used,utilization.gpu,temperature.gpu,power.draw',
-               '--format=csv,noheader,nounits'])
+    gpu = ({'ok': False, 'output': ''} if gpu_paused else
+           run([gpu_bin, '--query-gpu=name,memory.total,memory.used,utilization.gpu,temperature.gpu,power.draw',
+                '--format=csv,noheader,nounits']))
     gpus = []
     for line in gpu['output'].splitlines() if gpu['ok'] else []:
         fields = [x.strip() for x in line.split(',')]
         if len(fields) == 6:
             gpus.append(dict(zip(['name', 'memory_total', 'memory_used', 'utilization', 'temperature', 'power'], fields)))
+    if gpu_paused:
+        known = miner_runtime.read_json('model-market.json', {}).get('gpu', {})
+        if known.get('name'):
+            gpus = [{'name': known['name'], 'memory_total': known.get('memory_mib')}]
     docker = run(['docker', 'info', '--format', '{{.ServerVersion}}'], timeout=5)
     # Only this network's future stack can ever appear in the Testnet console.
     ps = run(['docker', 'ps', '-a', '--filter', 'label=com.docker.compose.project=flop-testnet-01',
@@ -79,8 +89,8 @@ def local_status():
         except ValueError:
             pass
     disk = shutil.disk_usage('/opt')
-    miner = miner_runtime.observe(curl_json)
     return {'network': 'testnet', 'checked_at': utc(), 'gpus': gpus,
+            'gpu_monitoring_paused': bool(gpu_paused),
             'docker': docker['ok'], 'docker_version': docker['output'] if docker['ok'] else None,
             'disk_free_gb': round(disk.free / 1024**3, 1), 'containers': containers,
             'miner': miner,
@@ -92,23 +102,61 @@ def local_status():
             'controls': miner.get('controls', {})}
 
 
+def controller_status():
+    if CONFIG.get('windows_url')!='http://127.0.0.1:18768' or not CONFIG.get('windows_token_file'):return None
+    response=curl_json(CONFIG['windows_url']+'/api/operation',token=Path(CONFIG['windows_token_file']).read_text().strip(),timeout=4)
+    value=response.get('data') or {}
+    try:age=dt.datetime.now(dt.timezone.utc).timestamp()-dt.datetime.fromisoformat(value['updated_at']).timestamp()
+    except (KeyError,TypeError,ValueError):return None
+    if not response.get('ok') or value.get('network')!='testnet' or value.get('genesis')!=testnet.GENESIS or not -15<=age<=60:return None
+    return value
+
+
+def remember_host(host):
+    target=Path(CONFIG.get('host_cache_file',ROOT/'last-host.json'))
+    with tempfile.NamedTemporaryFile(mode='w',encoding='utf-8',dir=target.parent,prefix='last-host.',delete=False) as f:
+        path=Path(f.name);json.dump(host,f,ensure_ascii=False)
+    try:path.chmod(0o600);path.replace(target)
+    finally:path.unlink(missing_ok=True)
+
+
+def previous_host():
+    try:host=json.loads(Path(CONFIG.get('host_cache_file',ROOT/'last-host.json')).read_text())
+    except (OSError,ValueError):return None
+    if not isinstance(host,dict) or host.get('network')!='testnet':return None
+    return host
+
+
 def collect():
     if CONFIG['mode'] == 'agent':
         return {'updated': utc(), 'loading': False, 'network': 'testnet', 'host': local_status()}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         network_job = pool.submit(testnet.collect, curl_json)
         onboarding_job = pool.submit(onboarding.collect, curl_json)
+        controller_job = pool.submit(controller_status)
         host_job = pool.submit(curl_json, CONFIG['agent_url']+'/api/status',
             token=Path(CONFIG['agent_token_file']).read_text().strip())
         network, agent = network_job.result(), host_job.result()
         participation = onboarding_job.result()
+        controller=controller_job.result()
     host = agent.get('data', {}).get('host') if agent.get('ok') else None
     # An old agent cannot leak its wallet, GN or registration into this console.
     if not isinstance(host, dict) or host.get('network') != 'testnet':
         host = None
+    cached=False;cache_error=None
+    if host:
+        try:remember_host(host)
+        except OSError:cache_error='The last host snapshot could not be persisted.'
+    else:
+        host=previous_host();cached=bool(host)
+        if host and host.get('model_market'):
+            host['model_market']={**host['model_market'],'stale':True,'complete_24h':False}
+    stopped=bool(controller and controller.get('runtime_state')=='stopped' and controller.get('full_stop_verified'))
     return {'updated': utc(), 'loading': False, 'network': 'testnet', 'testnet': network,
             'onboarding': participation, 'host': host,
-            'agent_error': None if host else 'Hardware agent disconnected'}
+            'host_cached':cached,'host_cache_error':cache_error,'controller':controller,
+            'agent_error':None if stopped or (host and not cached) else 'Hardware agent disconnected',
+            'controller_error':None if controller else 'Hardware agent disconnected'}
 
 
 def poll():
@@ -119,13 +167,14 @@ def poll():
             with LOCK:
                 current, before = new.get('testnet'), CACHE.get('testnet') or {}
                 if current:
+                    current['first_observed_at'] = before.get('first_observed_at') or utc()
                     current['last_advance'] = (utc() if current.get('block') is not None and
                         before.get('block') is not None and current['block'] > before['block']
                         else before.get('last_advance'))
                 CACHE = new
         except Exception:
             with LOCK:
-                CACHE = {**CACHE, 'loading': False, 'poll_error': 'Current observation unavailable', 'failed_at': utc()}
+                CACHE = {**CACHE, 'loading': False, 'poll_error': 'Current measurement unavailable', 'failed_at': utc()}
         time.sleep(15)
 
 
@@ -166,6 +215,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/live':
             if CONFIG['mode'] == 'agent':
                 return self.reply({**statistics_store.live_snapshot(), 'network': 'testnet', 'genesis': testnet.GENESIS})
+            with LOCK:controller=CACHE.get('controller') or {}
+            if controller.get('runtime_state')=='stopped' and controller.get('full_stop_verified'):
+                return self.reply({'network':'testnet','genesis':testnet.GENESIS,'available':False,'paused':True,'checked_at':utc()})
             result = curl_json(CONFIG['agent_url'] + '/api/live', token=Path(CONFIG['agent_token_file']).read_text().strip(), timeout=5)
             data = result.get('data') or {}
             if result.get('ok') and data.get('network') == 'testnet' and data.get('genesis') == testnet.GENESIS:
@@ -174,7 +226,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/testnet-log':
             source = parse_qs(urlsplit(self.path).query).get('source', ['worker'])[0]
             if source not in miner_log.SOURCES:
-                return self.reply({'error': 'Unknown testnet log source'}, 400)
+                return self.reply({'error': 'Unbekannte Testnet-Logquelle'}, 400)
             if CONFIG['mode'] == 'agent':
                 return self.reply(miner_log.snapshot(source))
             result = curl_json(CONFIG['agent_url'] + '/api/testnet-log?source=' + source,
@@ -210,14 +262,19 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, OSError):
             return self.reply({'ok': False, 'error': 'Invalid request'}, 400)
         if action not in ('start', 'stop', 'sponsor','model-auto-on','model-auto-off','model-switch-best'):
-            return self.reply({'ok': False, 'error': 'Unknown testnet action'}, 400)
+            return self.reply({'ok': False, 'error': 'Unbekannte Testnet-Aktion'}, 400)
         if CONFIG['mode'] == 'agent':
             result, code = miner_runtime.submit(action)
             return self.reply(result, code)
         import urllib.request
         import urllib.error
-        token = Path(CONFIG['agent_token_file']).read_text().strip()
-        request = urllib.request.Request(CONFIG['agent_url'] + '/api/action',
+        if action in ('start','stop') and (CONFIG.get('windows_url') or CONFIG.get('windows_token_file')):
+            if CONFIG.get('windows_url')!='http://127.0.0.1:18768' or not CONFIG.get('windows_token_file'):
+                return self.reply({'ok':False,'error':'Independent Windows control is not configured.'},503)
+            target=CONFIG['windows_url'];token_file=CONFIG['windows_token_file']
+        else:target=CONFIG['agent_url'];token_file=CONFIG['agent_token_file']
+        token = Path(token_file).read_text().strip()
+        request = urllib.request.Request(target + '/api/action',
             data=json.dumps({'action': action}).encode(), headers={
             'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'})
         try:

@@ -15,7 +15,7 @@ class TestModelRecovery(unittest.TestCase):
         root_owned_fixtures(self)
 
     def snapshot(self,root):
-        original='MODEL_HASH=old\nSESSION_AUTH_TOKEN=preserved-secret\n'
+        original='MODEL_HASH=old\nSESSION_AUTH_TOKEN=preserved-secret\nFLOP_RPC=wss://testnet.flop.network\n'
         p=root/'model-good-1.env';p.write_text(original,encoding='utf-8');p.chmod(0o600)
         proof={'passed':True,'model_hash':'old','decode_policy_hash':'policy'}
         snapshot={'network':'testnet','genesis':runtime.GENESIS,'model_hash':'old','policy_hash':'policy','name':'Working',
@@ -43,7 +43,7 @@ class TestModelRecovery(unittest.TestCase):
                     with self.assertRaises(RuntimeError):recovery.recover_pending()
                     self.assertTrue(recovery.pending())
                     self.assertFalse(runtime.read_json('model-strategy.json')['enabled'])
-                self.assertEqual((root/'miner.env').read_text(encoding='utf-8'),original)
+                self.assertEqual((root/'miner.env').read_text(encoding='utf-8'),model_switch.replace_fields(original,{'FLOP_RPC':runtime.rpc_config.WORKER_WS_RPC}))
 
     def test_serving_worker_is_never_torn_down_by_recovery(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(runtime,'ROOT',Path(directory)), patch.object(model_switch,'container_state',return_value={'Running':True}), patch.object(runtime,'command') as command:

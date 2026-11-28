@@ -6,12 +6,14 @@ except ImportError:  # Windows development checks; runtime operations run under 
     fcntl = None
 import json
 from pathlib import Path
+import platform
 import re
 import subprocess
 import threading
 import tempfile
 import time
 import urllib.request
+import rpc_config
 
 ROOT = Path('/opt/flop-testnet')
 GENESIS = '0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800'
@@ -70,7 +72,7 @@ def configuration():
     values = env()
     pins = read_json('reviewed-pins.json', {})
     if (values.get('FLOP_NETWORK') != 'testnet'
-            or values.get('FLOP_RPC', '').rstrip('/') != 'wss://testnet.flop.network'
+            or values.get('FLOP_RPC', '').rstrip('/') != rpc_config.WORKER_WS_RPC
             or values.get('COMPOSE_PROJECT_NAME') != 'flop-testnet-01'
             or values.get('SESSION_BIND_IP') != '127.0.0.1'
             or values.get('DA_URL')):
@@ -85,8 +87,19 @@ def configuration():
     for name in ['signer', 'session-keys/enclave.seed', 'audit-keys/evidence.key']:
         key = ROOT / name
         if not key.is_file() or key.stat().st_mode & 0o077 or key.stat().st_uid != 0:
-            raise RuntimeError('Private miner file missing or permissions inappropriate.')
+            raise RuntimeError('Private miner file is missing or has inappropriate permissions.')
     return values
+
+
+
+def free_balance(chain):
+    """Decode exact unsigned chain amounts, including Polkadot JSON u128 hex."""
+    value = ((chain or {}).get('balance') or {}).get('data', {}).get('free', 0)
+    if type(value) is int and value >= 0:
+        return value
+    if isinstance(value, str) and re.fullmatch(r'(?:0[xX][0-9a-fA-F]+|[0-9]+)', value):
+        return int(value, 16 if value.lower().startswith('0x') else 10)
+    raise ValueError('Invalid unsigned chain balance')
 
 
 def chain_read(force=False):
@@ -97,6 +110,9 @@ def chain_read(force=False):
         values = configuration()
         address = read_json('public-account.json', {})['address']
         result = command(['docker', 'run', '--rm', '--network', 'host',
+                          '--label', 'flop.control=testnet-reader', '--label', 'flop.genesis='+GENESIS,
+                          '-e', 'FLOP_READ_RPC='+rpc_config.DOCKER_HTTP_RPC,
+                          '-v', str(ROOT / 'rpc-readiness.mjs') + ':/app/rpc-readiness.mjs:ro',
                           '-v', str(ROOT / 'chain-read.mjs') + ':/app/chain-read.mjs:ro',
                           '--entrypoint', 'node', values['FLOP_CLI'], '/app/chain-read.mjs', address, values['MODEL_HASH']], 50)
         data = json.loads(result.stdout) if result.returncode == 0 else None
@@ -152,7 +168,7 @@ def safe_logs(values, lines=60):
         output = result.stdout[-20000:]
         for key in ['INFERENCE_API_KEY', 'SESSION_AUTH_TOKEN']:
             if values.get(key):
-                output = output.replace(values[key], '[private]')
+                output = output.replace(values[key], '[privat]')
         return output
     except (OSError, subprocess.TimeoutExpired):
         return ''
@@ -197,6 +213,8 @@ def observe(curl_json):
             'session_ready': session_ready, 'identity_verified': bool(identity_ok), 'worker_running': running,
             'backend_running': backend_running,
             'backend': backend_read(), 'preflight': preflight, 'model_name': values['MODEL_NAME'],
+            'worker_software': {'configured_version': values['FLOP_WORKER_IMAGE'].split(':v', 1)[1].split('@', 1)[0],
+                                'starts_after_funding': not running and registered is False},
             'model_verified': model.get('status') == 'Verified' if chain else None,
             'model_hash': values['MODEL_HASH'], 'model_policy': values['DECODE_POLICY_HASH'], 'context': int(values['MAX_MODEL_LEN']),
             'endpoint': 'https://' + values['SESSION_PUBLIC_HOST'], 'chain': chain_public,
@@ -211,6 +229,18 @@ def phase(text, **values):
     persist('gui-operation.json', OPERATION)
 
 
+def release_idle_memory():
+    """Release clean WSL caches after a confirmed stop; leave native hosts alone."""
+    if 'microsoft' not in platform.release().lower():
+        return None
+    try:
+        if command(['sync'], 15).returncode:
+            return False
+        return command(['sysctl', '-w', 'vm.drop_caches=3'], 5).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def execute(action):
     global CHAIN, BACKEND
     file_lock = None
@@ -220,11 +250,14 @@ def execute(action):
         if action=='model-auto-off':
             import model_strategy
             model_strategy.set_enabled(False)
-            phase('Model automation disabled.',ok=True)
+            phase('Modellautomatik ausgeschaltet.',ok=True)
             return
         if action!='stop':
             import model_recovery
-            model_recovery.recover_pending()
+            enabled=read_json('admission-control.json',{}).get('enabled') is True
+            if action=='model-recover' and not enabled:
+                raise RuntimeError('Miner is paused; automatic recovery will not start a backend.')
+            if enabled or action=='start':model_recovery.recover_pending()
         values = configuration()
         if action == 'start':
             if not read_json('backend-preflight.json', {}).get('passed'):
@@ -240,13 +273,13 @@ def execute(action):
                 except RuntimeError:pass  # Existing verified model remains usable; strategy explains the blocker.
             phase('Starting testnet services')
             chain = chain_read(force=True)
-            funded = bool(chain and chain.get('miner') and int((chain.get('balance') or {}).get('data', {}).get('free', 0)) > 0)
+            funded = bool(chain and chain.get('miner') and free_balance(chain) > 0)
             result = command(compose('up', '-d', 'backend','gpu-inventory'), 90)
             if result.returncode:
                 raise RuntimeError('Container startup failed. Check Docker and operating log.')
+            phase('Checking measured backend identity and full profile before starting worker')
+            if not wait_backend():raise RuntimeError('Matching backend not ready. Worker was not started.')
             if funded:
-                phase('Checking measured backend identity and full profile before starting worker')
-                if not wait_backend():raise RuntimeError('Matching backend not ready. Worker was not started.')
                 result=command(compose('up','-d','worker'),90)
                 if result.returncode:raise RuntimeError('Worker startup unconfirmed. Check operating log.')
             phase('Services started; checking registration and calibration live.' if funded else
@@ -255,17 +288,22 @@ def execute(action):
             persist('admission-control.json', {'enabled': False, 'updated_at': utc()})
             phase('Checking open testnet commitments')
             chain = chain_read(force=True)
-            if not chain or chain.get('obligations') != 0:
+            if not chain or any(chain.get(k)!=0 for k in ('obligations','activeReservations','forwardChannels')):
                 raise RuntimeError('Stop blocked: open or unconfirmed compute channels. Complete them and check again.')
             result = command(compose('stop', '--timeout', '45', 'worker', 'backend'), 65)
             if result.returncode:
                 raise RuntimeError('Shutdown unconfirmed; check container status.')
-            phase('Miner stopped. Unanswered calibration jobs can affect admission.', ok=True)
+            phase('Miner stopped; releasing unused WSL file cache')
+            released = release_idle_memory()
+            persist('memory-release.json', {'checked_at': utc(), 'released': released})
+            detail = (' WSL file cache released.' if released else
+                      ' WSL memory release unconfirmed.' if released is False else '')
+            phase('Miner stopped.' + detail + ' Unanswered calibration jobs can affect admission.', ok=True)
         elif action in ('model-auto-on','model-auto-off'):
             import model_strategy
             model_strategy.set_enabled(action=='model-auto-on')
             phase('Model automation enabled; checking safe conditions.' if action=='model-auto-on'
-                  else 'Model automation disabled.',ok=True)
+                  else 'Modellautomatik ausgeschaltet.',ok=True)
         elif action == 'model-switch-best':
             import model_switch
             model_switch.perform()
@@ -291,7 +329,7 @@ def execute(action):
             # a slot; a previous HTTP refusal's retry deadline still takes precedence.
             if sponsor.get('state') not in ('open', 'automatic_full'):
                 raise RuntimeError('Sponsor currently closed: ' + sponsor.get('state', 'unknown'))
-            phase('Single sponsorship request using the existing testnet address')
+            phase('Einmalige Sponsor-Anfrage mit der bestehenden Testnet-Adresse')
             import os
             process_env = {**os.environ, 'FLOP_NETWORK': 'testnet', 'FLOP_RPC': values['FLOP_RPC'], 'FLOP_CLI': values['FLOP_CLI']}
             try:
@@ -319,12 +357,12 @@ def execute(action):
             persist('sponsor-result.json', public)
             if result.returncode == 0:
                 registered = chain_read(force=True)
-                if registered and registered.get('miner') and int((registered.get('balance') or {}).get('data', {}).get('free', 0)) > 0:
+                if registered and registered.get('miner') and free_balance(registered) > 0:
                     started = command(compose('up', '-d', 'worker'), 90)
                     if started.returncode:
                         raise RuntimeError('Registered, but worker startup unconfirmed. Check operating log.')
             phase('Sponsorship request processed; checking finalized registration.' if result.returncode == 0
-                  else 'Sponsor has not committed yet: ' + str(data.get('reason', 'Outcome unknown')), ok=result.returncode == 0)
+                  else 'Sponsor has not committed yet: ' + str(data.get('reason', 'outcome unknown')), ok=result.returncode == 0)
         CHAIN = {'checked': 0, 'data': None}
         BACKEND = {'checked': 0, 'data': None}
     except BlockingIOError:
@@ -340,11 +378,11 @@ def execute(action):
 
 def submit(action):
     if action not in ('start', 'stop', 'sponsor','model-auto-on','model-auto-off','model-switch-best','model-recover'):
-        return {'ok': False, 'error': 'Unknown testnet action'}, 400
+        return {'ok': False, 'error': 'Unbekannte Testnet-Aktion'}, 400
     if not (ROOT / 'miner.env').is_file():
         return {'ok': False, 'error': 'Testnet miner not configured yet'}, 409
     if not LOCK.acquire(blocking=False):
         return {'ok': False, 'error': 'A miner action is already running'}, 409
-    phase('Action accepted', action=action, running=True, ok=None)
+    phase('Aktion angenommen', action=action, running=True, ok=None)
     threading.Thread(target=execute, args=(action,), daemon=True).start()
     return {'ok': True, 'operation': dict(OPERATION)}, 202

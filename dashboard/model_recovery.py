@@ -78,7 +78,9 @@ def restore():
     runtime.persist('model-switch-transaction.json',{**transaction,'state':'restoring','updated_at':runtime.utc()})
     try:
         remove_probe()
-        model_switch.write_env(original.decode('utf-8'))
+        # Model rollback must preserve the independently pinned private network route.
+        model_switch.write_env(model_switch.replace_fields(original.decode('utf-8'),
+            {'FLOP_RPC': runtime.rpc_config.WORKER_WS_RPC}))
         runtime.persist('backend-preflight.json',snapshot['preflight'])
         values=runtime.configuration()
         if values['MODEL_HASH']!=snapshot['model_hash'] or values['DECODE_POLICY_HASH']!=snapshot['policy_hash']:

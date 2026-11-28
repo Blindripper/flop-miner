@@ -26,6 +26,17 @@ keystore-password
 config.json
 config.agent.json
 config.dashboard.json
+config.windows-controller.json
+config.dashboard.windows.json
+config/*.json
+!config/*.example.json
+.ssh/
+agent-token
+windows-agent-token
+rpc-tunnel-key
+server_tunnel
+known_hosts
+known-hosts
 # Private runtime state, backups and logs
 data/
 runtime/
@@ -53,5 +64,12 @@ model-*.json
 admission-*.json
 gui-operation.json
 operation.lock
+controller-state.json
+runtime-paused.json
+local-runtime-paused.json
+rng-resume.json
+last-host.json
+memory-release.json
+backend-activity.json
 .DS_Store
 Thumbs.db

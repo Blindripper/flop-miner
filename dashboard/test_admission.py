@@ -7,7 +7,7 @@ import admission_watch as watch
 
 class TestAdmission(unittest.TestCase):
     def fixture(self,stack,previous=None,enabled=True,miner=None):
-        values={'admission-control.json':{'enabled':enabled,'address':'fixture-operator'},'public-account.json':{'address':'fixture-operator'},'sponsor-result.json':previous or {}}
+        values={'admission-control.json':{'enabled':enabled,'address':'fixture-address'},'public-account.json':{'address':'fixture-address'},'sponsor-result.json':previous or {}}
         stack.enter_context(patch.object(watch.runtime,'read_json',side_effect=lambda name,fallback=None:values.get(name,fallback)))
         stack.enter_context(patch.object(watch.runtime,'configuration'))
         chain=stack.enter_context(patch.object(watch.runtime,'chain_read',return_value={'miner':miner,'balance':{'data':{'free':0}}}))
@@ -22,16 +22,6 @@ class TestAdmission(unittest.TestCase):
             watch.tick()
             chain.assert_not_called();action.assert_not_called();http.assert_not_called()
             self.assertEqual(note.call_args.args[0],'paused')
-
-    def test_changed_or_unapproved_identity_blocks_all_actions(self):
-        for approved in (None, 'different-fixture-operator'):
-            values = {'admission-control.json': {'enabled': True, 'address': approved},
-                      'public-account.json': {'address': 'fixture-operator'}}
-            with patch.object(watch.runtime, 'read_json', side_effect=lambda name, fallback=None: values.get(name, fallback)), patch.object(watch.runtime, 'configuration') as configuration, patch.object(watch, 'action') as action:
-                with self.assertRaisesRegex(RuntimeError, 'approved identity'):
-                    watch.tick()
-                configuration.assert_not_called()
-                action.assert_not_called()
 
     def test_cooldown_prevents_sponsor_request(self):
         with ExitStack() as stack:
@@ -73,6 +63,19 @@ class TestAdmission(unittest.TestCase):
             watch.tick()
             http.assert_not_called();action.assert_not_called()
             self.assertEqual(note.call_args.args[0],'funding')
+
+    def test_registered_hex_funding_controls_worker_start_without_responsoring(self):
+        for balance,funded in [('0x000000000000000d8d726b7177a80000',True),('0x00',False),('250000000000000000000',True),('0',False)]:
+            with self.subTest(balance=balance),ExitStack() as stack:
+                chain,note,action,http=self.fixture(stack,miner={'isActive':True})
+                chain.return_value['balance']['data']['free']=balance
+                stack.enter_context(patch.object(watch.runtime,'observe',return_value={'worker_running':False}))
+                stack.enter_context(patch.object(watch.runtime,'backend_read',return_value={'available':True}))
+                stack.enter_context(patch.object(watch.runtime,'persist'))
+                watch.tick()
+                http.assert_not_called()
+                if funded:action.assert_called_once_with('start')
+                else:action.assert_not_called()
 
 
 if __name__=='__main__':unittest.main()

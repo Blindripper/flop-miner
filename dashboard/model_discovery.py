@@ -8,6 +8,7 @@ import model_strategy
 
 def main():
     while True:
+        delay=model_market.INTERVAL
         try:
             import model_recovery
             if model_recovery.pending() and not model_recovery.operation_busy():
@@ -15,6 +16,8 @@ def main():
                 time.sleep(10)
                 continue
             data=model_market.collect()
+            if data.get('coverage',{}).get('remaining_blocks',0)>0:
+                delay=1  # Continue bounded backfill batches; do not wait five minutes per batch.
             result=model_strategy.evaluate(data)
             # Observe the stopped generation even without a candidate so offer-expiry
             # waiting cannot be shortened by a page reload or an automatic selection.
@@ -32,7 +35,7 @@ def main():
             # Public diagnostics only; never log environments or raw subprocess output.
             runtime.persist('model-discovery-health.json',{'checked_at':runtime.utc(),'ok':False,'error':type(error).__name__})
             print(runtime.utc(),'Discovery unavailable:',type(error).__name__,flush=True)
-        time.sleep(model_market.INTERVAL)
+        time.sleep(delay)
 
 
 if __name__=='__main__':main()
