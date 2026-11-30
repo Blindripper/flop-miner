@@ -6,6 +6,7 @@ const create=()=>({textContent:'',disabled:false,children:[],style:{},classList:
 const elements=Object.fromEntries(ids.map(id=>[id,create()]));
 const document={getElementById(id){assert.ok(elements[id],`Missing DOM element: ${id}`);return elements[id];},createElement:create};
 const context=vm.createContext({document,Intl,Date,BigInt,console,setInterval(){},setTimeout(){},confirm:()=>false,paintTestnet(){}});
+vm.runInContext(read('testnet.js'),context);
 vm.runInContext(read('app.js').replace('refresh();setInterval(refresh,15000);setInterval(paint,5000);',''),context);
 const now=new Date().toISOString(),genesis='0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800';
 const state={network:'testnet',updated:now,testnet:{rpc_state:'healthy',last_advance:now},host:{checked_at:now,gpus:[],history:[],miner:{installed:true,registered:null,backend_running:true,controls:{start:true,stop:true}}}};

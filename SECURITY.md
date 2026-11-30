@@ -4,6 +4,8 @@ The dashboard is a private operator console. Tailscale identity headers must com
 
 Keep signer files, miner environments, session seeds, audit keys, keystore passwords, agent tokens, databases, real logs, private fallback environments and account-specific receipts outside the checkout. Production permission checks require root-owned miner secrets with no group/other access. The test suite simulates ownership only for temporary fixtures; it does not relax production checks.
 
+Original signer-fence files, their archived signed-attempt bytes, encrypted audit evidence and `signer-recovery.json` are private runtime state. The public recovery module and tests contain only protocol constants and synthetic selectors. The proof reader receives public transaction selectors and has no signer/key mounts. See [Signer-fence reconciliation](docs/SIGNER-RECOVERY.md) for the release boundary.
+
 The public history contains only the reviewed publication snapshots; private local Git history is never imported. Deployment-specific hosts, operator identities, historical archives, captured API responses, screenshots of live operation and runtime files are excluded. Included screenshots come from the synthetic preview. `.gitignore` provides an additional guard but cannot replace review of future commits.
 
 Updates are assembled from an explicit source-file allowlist in an isolated directory, checked for installation-specific references, and scanned with Gitleaks before upload. Configuration samples contain placeholders and file paths, never token values or private keys. Public model hashes, image digests and the Testnet genesis are protocol identifiers, not credentials.

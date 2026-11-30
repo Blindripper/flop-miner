@@ -38,6 +38,10 @@ function testnetNetworkStatus(t,fresh,now=Date.now()){
  return {warning,finality,detail,referenceText};
 }
 
+function minerSignerBlocked(miner){
+ return miner?.signer_fenced===true||miner?.session_blocker==='signer_fenced';
+}
+
 function paintTestnet(){
  const t=state?.testnet;
  const fresh=t?.checked_at&&Date.now()-Date.parse(t.checked_at)<60000&&!state.poll_error;
@@ -58,11 +62,11 @@ function paintTestnet(){
  const docs=t?.operator_status;
  const docsFresh=docs?.checked_at&&Date.now()-Date.parse(docs.checked_at)<360000;
  const unavailable=docsFresh&&docs.state==='pack_unpublished';
- const miner=state?.host?.miner||{},hostFresh=state?.host?.checked_at&&Date.now()-Date.parse(state.host.checked_at)<90000;
+ const miner=state?.host?.miner||{},hostFresh=!state.host_cached&&!state.poll_error&&state?.host?.checked_at&&Date.now()-Date.parse(state.host.checked_at)<90000;
  const installed=hostFresh&&miner.installed,preflight=installed&&miner.preflight?.passed;
  const workerVersion=miner.worker_software?.configured_version;
  text('testnet-release',installed?'Testnet package installed'+(workerVersion?` · Worker ${workerVersion} ${miner.worker_running?'active':'configured for start'}`:''):t?.miner_release_verified?'Testnet package reviewed':'Release status unknown');
- text('testnet-blocker',!installed?'Install the reviewed testnet package on the host.':miner.session_ready?'The worker confirms testnet readiness. Sessions and payments are read separately from finalized receipts.':miner.registered?'Miner registered. Checking accepted calibration and session readiness.':'Installation and model are prepared. Admission depends on sponsorship and subsequent network calibration.');
+ text('testnet-blocker',!installed?'Install the reviewed testnet package on the host.':minerSignerBlocked(miner)?'Signer fenced – transaction reconciliation required. New sessions wait for a confirmed outcome.':miner.session_ready?'The worker confirms testnet readiness. Sessions and payments are read separately from finalized receipts.':miner.registered?'Miner registered. Checking accepted calibration and session readiness.':'Installation and model are prepared. Admission depends on sponsorship and subsequent network calibration.');
  const gpu=state?.host?.gpus?.[0];
  const gpuReady=!!gpu&&Date.now()-Date.parse(state.host.checked_at)<60000&&Number(gpu.memory_total)>0;
  const documented=docsFresh&&docs.onboarding_documented;
@@ -71,15 +75,15 @@ function paintTestnet(){
  ['Check official onboarding path',documented,documented?'Testnet profile, sponsorship, calibration and gateway admission are documented.':'Review the current testnet instructions.'],
  ['Matching package & model',preflight&&miner.model_verified,preflight?`${miner.model_name} · measured weights and local TOPLOC verification passed.`:'Selected model · preparing GPU and TOPLOC checks.'],
  ['Test wallet, sponsorship & registration',installed&&miner.registered,miner.address?'Dedicated wallet configured; finalized registration '+(miner.registered?'confirmed.':'pending.'):'Set up a dedicated sr25519 wallet.'],
- ['Calibration & session readiness',installed&&miner.calibrated&&miner.session_ready,'Verify 64 calibration jobs, accepted capacity and a ready signed HTTPS endpoint. Check gateway listing separately.'],
+ ['Calibration & session readiness',installed&&!minerSignerBlocked(miner)&&miner.calibrated&&miner.session_ready,minerSignerBlocked(miner)?'Signer fenced – transaction reconciliation required. Checking the outcome does not request a new calibration.':'Verify 64 calibration jobs, accepted capacity and a ready signed HTTPS endpoint. Check gateway listing separately.'],
  ['Sessions & settlements',false,'Record finalized testnet receipts. Vouchers follow the campaign rules from block 448,897; Test-FLOP has no monetary value.']];
  $('testnet-steps').replaceChildren(...steps.map(([title,done,detail],i)=>{const row=node('div','step'+(done?' done':'')),content=node('div');row.append(node('span','step-icon',done?'✓':String(i+1)));content.append(node('strong',null,title),node('small',null,detail));row.append(content);return row;}));
  const controller=state?.controller;
  const stopped=controller?.network==='testnet'&&controller.genesis===t?.genesis&&controller.updated_at&&Date.now()-Date.parse(controller.updated_at)<60000&&controller.runtime_state==='stopped'&&controller.full_stop_verified===true;
  const minerFresh=hostFresh&&!state.host_cached&&!state.poll_error;
  const confirmed=miner.registered===true&&miner.calibrated===true;
- text('testnet-participation',stopped?'Stopped':!minerFresh?'Status unknown':!installed?'Setup pending':miner.session_ready?'Ready':miner.registered?'Calibration pending':'Admission pending');
- text('testnet-participation-detail',stopped?('Miner fully stopped.'+(confirmed?' Last confirmed state: registered and calibrated.':'')):!minerFresh?'Current miner status unavailable.':confirmed?('Registration and calibration confirmed · '+(miner.session_ready?'Session ready.':'Session not ready yet.')):miner.registered===true?'Registration confirmed · calibration pending.':miner.registered===false?'Registration not confirmed yet.':'Checking registration and calibration.');
+ text('testnet-participation',stopped?'Stopped':!minerFresh?'Status unknown':!installed?'Setup pending':minerSignerBlocked(miner)?'Signer fenced':miner.session_ready?'Ready':miner.registered?'Calibration pending':'Admission pending');
+ text('testnet-participation-detail',stopped?('Miner fully stopped.'+(confirmed?' Last confirmed state: registered and calibrated.':'')):!minerFresh?'Current miner status unavailable.':minerSignerBlocked(miner)?'Transaction reconciliation required. New requests are paused until the outcome is confirmed.':confirmed?('Registration and calibration confirmed · '+(miner.session_ready?'Session ready.':'Session not ready yet.')):miner.registered===true?'Registration confirmed · calibration pending.':miner.registered===false?'Registration not confirmed yet.':'Checking registration and calibration.');
  text('testnet-checked',`RPC ${time(t?.checked_at)} · Miner guide ${time(docs?.checked_at)} · Technical review: ${t?.reviewed_at||'—'}`);
  paintOnboarding();
 }

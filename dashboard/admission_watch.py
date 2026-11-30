@@ -5,6 +5,7 @@ import urllib.request
 import miner_runtime as runtime
 import onboarding
 import server
+import signer_recovery
 
 INTERVAL=30
 
@@ -41,6 +42,13 @@ def tick():
             note('funding','Registered; fee funding unconfirmed. Worker will not start.')
             return
         observed=runtime.observe(server.curl_json)
+        if observed.get('worker_running') and observed.get('signer_fenced') is True:
+            signer_recovery.tick(server.curl_json)
+            observed=runtime.observe(server.curl_json)
+            if observed.get('signer_fenced') is True:
+                note('signer_blocked',signer_recovery.DETAIL,
+                     recovery=runtime.read_json('signer-recovery.json', {}),cap=(chain or {}).get('cap'))
+                return
         if not observed.get('worker_running'):
             if not runtime.backend_read().get('available'):
                 note('backend_wait','Registered; verified backend not ready yet.')

@@ -12,6 +12,7 @@ A private operator dashboard and Linux/WSL hardware agent for the FLOP testnet. 
 - GPU utilization, memory, temperature, power, sampled energy and observed worker uptime.
 - Fixed Start, Stop and Sponsor actions protected by an authenticated agent, an origin check, CSRF validation and a process lock.
 - Admission tracking with persisted sponsor cooldowns and finalized registration checks.
+- Automatic signer-fence reconciliation for exactly proven successful transactions, with explicit blocked states for uncertain outcomes and no transaction replay.
 - Live worker, backend, admission and discovery logs with credential redaction, pause and auto-scroll.
 - SQLite operating statistics, exact integer GN/payment totals, receipt deduplication and a Europe/Berlin GN calendar.
 - Independent voucher accounting from finalized campaign issuance, with separate lifetime earned totals, current holdings and durable reconciliation checkpoints.
@@ -50,6 +51,7 @@ The production agent runs on Linux or WSL2 with Python 3.10+, curl, systemd, Doc
 sudo install -d -m 755 /opt/flop-control
 sudo cp dashboard/*.py dashboard/*.mjs dashboard/*.cjs dashboard/*.js dashboard/*.html dashboard/*.css /opt/flop-control/
 sudo cp dashboard/chain-read.mjs dashboard/membership-read.mjs dashboard/market-read.mjs dashboard/market-evidence.mjs dashboard/market-chain-records.mjs dashboard/rpc-readiness.mjs /opt/flop-testnet/
+sudo cp dashboard/signer-proof.mjs /opt/flop-testnet/
 sudo cp dashboard/backend_activity.py /opt/flop-testnet/
 sudo cp integration/docker-compose.activity.yml /opt/flop-testnet/
 ```
@@ -89,6 +91,8 @@ For Windows/WSL, run the dashboard on the independent server and follow [docs/WI
 
 6. Optionally install the three watcher units from `systemd/` and enable `flop-testnet-admission`, `flop-model-discovery` and `flop-model-qualification` after reviewing their behavior. Admission can submit sponsorship requests, and GPU qualification can download weights and temporarily use the GPU. Model switching remains disabled until explicitly enabled in the dashboard. See [docs/MODEL-MARKET.md](docs/MODEL-MARKET.md).
 
+The admission watcher also runs the bounded [signer-fence recovery check](docs/SIGNER-RECOVERY.md) for the approved installation identity. It releases a fenced signer only after an exact finalized success is independently proven and rechecked by the worker's authenticated maintenance endpoint. Missing proof, a failed transaction, unsupported workers and changed identity approval remain blocked. The dashboard identifies this state as **Signer fenced**, separately from calibration.
+
 ## Validation
 
 Run the Python suite with Python 3.11+ as a normal Linux/WSL user. Temporary test fixtures simulate root ownership; production permission checks still require root-owned miner keys.
@@ -96,7 +100,7 @@ Run the Python suite with Python 3.11+ as a normal Linux/WSL user. Temporary tes
 ```bash
 python3 -m unittest discover -s dashboard -p 'test_*.py'
 python3 -m unittest discover -s rpc -p 'test_*.py'
-node --test dashboard/test-market-evidence.mjs dashboard/test-market-chain-records.mjs dashboard/test-rpc-readiness.mjs dashboard/test-voucher-evidence.cjs dashboard/test_chain_pages.cjs dashboard/test_testnet_ui.cjs dashboard/test_public_ui.cjs
+node --test dashboard/test-market-evidence.mjs dashboard/test-market-chain-records.mjs dashboard/test-rpc-readiness.mjs dashboard/test-voucher-evidence.cjs dashboard/test_chain_pages.cjs dashboard/test_testnet_ui.cjs dashboard/test_public_ui.cjs dashboard/test-signer-proof.mjs dashboard/test-signer-ui.cjs
 ```
 
 Hardware admission, GPU calibration and end-to-end paid mining require a configured host and network admission. The synthetic preview does not validate those external conditions.

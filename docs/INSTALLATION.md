@@ -18,6 +18,7 @@ The agent expects these package files under `/opt/flop-testnet`:
 | `backend-preflight.json` | Actual successful local GPU/TOPLOC receipt; `passed`, `model_hash`, `decode_policy_hash` must match |
 | `sponsor.sh`, `fetch-model.sh`, `decode-policy.mjs` | Matching official onboarding, model-download and policy helpers |
 | `chain-read.mjs`, `membership-read.mjs`, `market-read.mjs`, `market-evidence.mjs`, `market-chain-records.mjs`, `rpc-readiness.mjs` | Signerless readers copied from this repository |
+| `signer-proof.mjs` | Bounded signerless proof for an exact successful transaction; see [signer recovery](SIGNER-RECOVERY.md) |
 
 Required environment invariants include `FLOP_NETWORK=testnet`, `FLOP_RPC=ws://host.docker.internal:19944`, `COMPOSE_PROJECT_NAME=flop-testnet-01`, `SESSION_BIND_IP=127.0.0.1` and an empty `DA_URL`. Image strings must include a version tag and SHA-256 digest and agree with `reviewed-pins.json`. Configure the [private observer RPC](PRIVATE-RPC.md) before enabling the watchers; the current implementation does not accept a public RPC fallback.
 
@@ -40,6 +41,8 @@ Ordinary registration/calibration polling and startup use `membership-read.mjs`,
 Install the [voucher reader's Node dependencies](VOUCHERS.md) on the independent dashboard server. It reads that server's private RPC and persists its own issuance checkpoint, including while the GPU host is stopped. The optional observer recovery service belongs on the observer server; see [PRIVATE-RPC.md](PRIVATE-RPC.md).
 
 Clicking Start also binds automatic admission to the current local public-account address in private `admission-control.json`. Missing approval or a later address mismatch blocks the watcher. No operator wallet address is hardcoded in the published source.
+
+With a compatible worker, the admission watcher also checks signer fences against exact finalized transaction outcomes. Install the proof reader as shown above. Automatic recovery requires the worker's authenticated durable reconciliation endpoint and a supported signed-attempt record; uncertain results remain fenced. Preserve original fence/history files privately and follow [SIGNER-RECOVERY.md](SIGNER-RECOVERY.md).
 
 Private service state and statistics must be backed up on their own host. Preserve identity, environment and durable fallback files together. Restoring source code alone does not restore an operator identity.
 

@@ -79,3 +79,10 @@ membership-status.json
 vouchers.json
 vouchers.next.json
 public-status.json
+
+# Private signer reconciliation and original signed-attempt records
+signer-recovery.json
+*.signer-fence.json
+*.signer-fence.json.history/
+audit-evidence/
+fence-reconciliation-result.json

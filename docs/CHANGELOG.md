@@ -2,6 +2,8 @@
 
 ## 30 November 2026
 
+- Signer-fence recovery now independently proves an exact successful transaction in finalized canonical history before using the worker's authenticated durable reconciliation endpoint. Identity approval, private fence digest, call, nonce, validity interval and scoped dispatch outcome are checked; unknown and failed outcomes stay fenced. Recovery archives the worker's original record without replaying transactions or restarting the miner.
+- The English UI identifies signer fencing separately from calibration in the miner summary, operation status and readiness details. Stopped, cached and failed-poll observations retain their own states. Empty container displays also distinguish stopped services from an unconfigured miner.
 - Voucher campaign display replaces the old unscored-launch captions. The independent server reconciles finalized `ledger.Issued` events for all three campaign instruments, with exact integer totals, separate holdings, bounded contiguous scanning and durable private checkpoints. RPC/runtime/identity failures retain the last verified observation and mark it historical.
 - Lightweight membership reads make normal registration/calibration polling independent of a full channel scan. Stop and model-switch clearance still require complete fresh channel/reservation/forward evidence. Full channel enumeration now uses sequential pages and retains explicitly dated historical results.
 - RPC observations verify finalized block time and distinguish local finality lag, brief synchronization and shared Testnet pauses. Explorer failure does not automatically invalidate a current private observer. An optional rate-limited watchdog restarts only a proven local observer stall after two advancing canonical official comparisons.
@@ -10,7 +12,7 @@
 - UI labels and [activity/routing documentation](ACTIVITY-AND-ROUTING.md) distinguish gateway-listed miners from distinct paid miners and buyers in 24 hours. A listing, a calendar zero or a backend-process counter does not establish lifetime work or explain a particular gateway selection decision. Synthetic examples contain no live operator identities or earnings.
 - The new reviewed backend/profile observations do not turn GPU memory estimates into qualification. The registered full context and actual GPU/TOPLOC evidence remain mandatory; no model is made eligible merely because its weights fit.
 
-Validation for this publication: 133 dashboard Python tests and 13 observer-watchdog tests passed under Linux as a normal user; seven Node test files passed. The synthetic preview served its updated status and UI assets successfully. Gitleaks found no secrets in the publication tree. These checks do not claim a new end-to-end paid GPU session or explain private gateway routing decisions.
+Validation for this publication: 148 dashboard Python tests and 13 observer-watchdog tests passed under Linux as a normal user; nine Node test files passed. The synthetic preview served its updated status and UI assets successfully. Gitleaks found no secrets in the publication tree. These checks do not claim a new end-to-end paid GPU session or explain private gateway routing decisions.
 
 ## 28 November 2026
 

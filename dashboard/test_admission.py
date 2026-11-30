@@ -78,4 +78,19 @@ class TestAdmission(unittest.TestCase):
                 else:action.assert_not_called()
 
 
+    def test_signer_block_is_reconciled_before_reporting_calibration(self):
+        for recovered in (False,True):
+            with self.subTest(recovered=recovered),ExitStack() as stack:
+                chain,note,action,http=self.fixture(stack,miner={'isActive':True})
+                chain.return_value['balance']['data']['free']=1
+                blocked={'worker_running':True,'signer_fenced':True,'session_ready':False,'calibrated':False}
+                after={'worker_running':True,'signer_fenced':False,'session_ready':True,'calibrated':True} if recovered else blocked
+                stack.enter_context(patch.object(watch.runtime,'observe',side_effect=[blocked,after]))
+                recover=stack.enter_context(patch.object(watch.signer_recovery,'tick'))
+                watch.tick()
+                recover.assert_called_once_with(watch.server.curl_json)
+                self.assertEqual(note.call_args.args[0],'ready' if recovered else 'signer_blocked')
+                action.assert_not_called();http.assert_not_called()
+
+
 if __name__=='__main__':unittest.main()

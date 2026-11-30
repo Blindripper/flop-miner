@@ -243,8 +243,17 @@ def observe(curl_json):
     identity_ok = (info.get('minerAddress') == account.get('address')
                    and info.get('modelHash') == values['MODEL_HASH'] and identity.get('measuredRoot') == values['MODEL_HASH']
                    and identity.get('decodePolicyHash') == values['DECODE_POLICY_HASH'])
+    signer_fenced = None
+    if running and identity_ok:
+        fence_response = curl_json('http://127.0.0.1:8645/internal/signer-fence',
+                                   token=values['SESSION_AUTH_TOKEN'], timeout=4)
+        fence = fence_response.get('data') or {}
+        if fence_response.get('ok') and type(fence.get('fenced')) is bool:
+            signer_fenced = fence['fenced']
+        if 'signer is fenced' in str((info.get('calibration') or {}).get('reason', '')):
+            signer_fenced = True
     registered = bool(chain['miner']) if chain else None
-    session_ready = bool(identity_ok and info.get('is_ready') is True and registered)
+    session_ready = bool(identity_ok and info.get('is_ready') is True and registered and signer_fenced is not True)
     model = ((chain or {}).get('models') or {}).get('models') or {}
     preflight = read_json('backend-preflight.json', {})
     last_sponsor = read_json('sponsor-result.json', {})
@@ -261,6 +270,9 @@ def observe(curl_json):
     return {'installed': True, 'address': account.get('address'), 'registered': registered,
             'calibrated': bool(identity_ok and (info.get('calibration') or {}).get('ready') is True and registered) if info and registered is not None else None,
             'session_ready': session_ready, 'identity_verified': bool(identity_ok), 'worker_running': running,
+            'signer_fenced': signer_fenced,
+            'session_blocker': 'signer_fenced' if signer_fenced is True else None,
+            'signer_recovery': read_json('signer-recovery.json', {}),
             'backend_running': backend_running,
             'backend': backend_read(), 'preflight': preflight, 'model_name': values['MODEL_NAME'],
             'worker_software': {'configured_version': values['FLOP_WORKER_IMAGE'].split(':v', 1)[1].split('@', 1)[0],
