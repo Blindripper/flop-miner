@@ -47,7 +47,7 @@ def safe_window(chain,worker,now=None):
     if worker.get('Running') is not False:
         return False,'Worker is running. This Mode-A package has no safe automatic drain; switching awaits a free maintenance window.'
     try:finished=dt.datetime.fromisoformat(worker['FinishedAt'].replace('Z','+00:00')).timestamp()
-    except (KeyError,ValueError):return False,'Zeitpunkt des Worker-Stopps ist unknown.'
+    except (KeyError,ValueError):return False,'Worker shutdown time is unknown.'
     if now-finished<180:return False,'Waiting for old offers to expire after worker shutdown.'
     marker=runtime.read_json('model-stopped-window.json',{})
     if marker.get('finished_at')!=worker['FinishedAt']:

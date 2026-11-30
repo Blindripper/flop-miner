@@ -32,7 +32,7 @@ def tick():
     if not control.get('address') or runtime.read_json('public-account.json',{}).get('address')!=control['address']:
         raise RuntimeError('Testnet address does not match the approved identity.')
     runtime.configuration()
-    chain=runtime.chain_read()
+    chain=runtime.membership_read()
     if not chain:
         note('unknown','Finalized registration state currently unavailable; no new request.')
         return

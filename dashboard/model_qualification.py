@@ -108,7 +108,7 @@ def checkpoint(model,profile):
         complete=all(Path(f).name==f and (path/f).is_file() for f in files)
     if not complete:
         if shutil.disk_usage(runtime.ROOT).free<profile['weights_bytes']+2*1024**3:raise RuntimeError('Insufficient space for checkpoint')
-        state(model['hash'],'downloading','Lade den exakt gepinnten Checkpoint. Noch keine GPU-Zulassung.')
+        state(model['hash'],'downloading','Downloading the exact pinned checkpoint. GPU qualification is not yet confirmed.')
         result=runtime.command(['bash',str(runtime.ROOT/'fetch-model.sh'),profile['repo'],profile['revision'],str(path),'--resume'],1800)
         if result.returncode:raise RuntimeError('Checkpoint download unconfirmed')
     return path
@@ -130,7 +130,7 @@ def probe(model,profile,path,gpu):
         fields['GPU_MEMORY_UTILIZATION']=utilization
         envfile=runtime.ROOT/'model-probe.env'
         envfile.write_text('\n'.join(k+'='+v for k,v in fields.items())+'\n',encoding='utf-8');envfile.chmod(0o600)
-        state(model['hash'],'testing',f'Echter BF16-GPU-Test mit {profile["context"]:,} Tokens und {float(utilization)*100:.0f} % Speicherbudget.')
+        state(model['hash'],'testing',f'Live BF16 GPU test with {profile["context"]:,} tokens and {float(utilization)*100:.0f}% memory budget.')
         result=runtime.command(['docker','run','-d','--name',model_recovery.PROBE,'--label','flop.control=testnet-qualification',
             '--label','flop.genesis='+runtime.GENESIS,'--network','none','--gpus','all','--shm-size','16g',
             '--env-file',str(envfile),'-v',str(path)+':/models/checkpoint:ro',pins['miner-vllm-toploc']],30)
@@ -179,13 +179,13 @@ def run_one(model,profile,gpu):
     if not runtime.read_json('admission-control.json',{}).get('enabled'):
         return state(model['hash'],'queued','Miner is paused; GPU testing will not start services against this instruction.')
     safe,reason=model_switch.safe_window(runtime.chain_read(),model_switch.container_state())
-    if not safe:return state(model['hash'],'queued','GPU-Test wartet auf freies Wartungsfenster: '+reason)
+    if not safe:return state(model['hash'],'queued','GPU test awaits a free maintenance window: '+reason)
     path=checkpoint(model,profile)
     with (runtime.ROOT/'operation.lock').open('a') as lock:
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:return state(model['hash'],'queued','Another miner action is running; GPU test is waiting.')
         safe,reason=model_switch.safe_window(runtime.chain_read(force=True),model_switch.container_state())
-        if not safe:return state(model['hash'],'queued','GPU-Test wartet auf freies Wartungsfenster: '+reason)
+        if not safe:return state(model['hash'],'queued','GPU test awaits a free maintenance window: '+reason)
         fallback=model_recovery.capture()
         model_recovery.start_transaction(fallback,model['hash'],kind='qualification')
         result=None

@@ -10,7 +10,7 @@ class TestAdmission(unittest.TestCase):
         values={'admission-control.json':{'enabled':enabled,'address':'fixture-address'},'public-account.json':{'address':'fixture-address'},'sponsor-result.json':previous or {}}
         stack.enter_context(patch.object(watch.runtime,'read_json',side_effect=lambda name,fallback=None:values.get(name,fallback)))
         stack.enter_context(patch.object(watch.runtime,'configuration'))
-        chain=stack.enter_context(patch.object(watch.runtime,'chain_read',return_value={'miner':miner,'balance':{'data':{'free':0}}}))
+        chain=stack.enter_context(patch.object(watch.runtime,'membership_read',return_value={'miner':miner,'balance':{'data':{'free':0}}}))
         note=stack.enter_context(patch.object(watch,'note'))
         action=stack.enter_context(patch.object(watch,'action'))
         http=stack.enter_context(patch.object(watch.urllib.request,'urlopen'))

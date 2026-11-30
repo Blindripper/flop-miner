@@ -112,7 +112,7 @@ def build(chain,manifest,catalog,health,previous=None,complete=False,gpu=None,no
         'models':models,'discovered':discovered,'gateway_healthy':gateway_ok,'gpu':gpu,
         'interval_seconds':INTERVAL,'sources':{'registry':rpc_config.HTTP_RPC,'tape':rpc_config.HTTP_RPC,
         'manifest':MANIFEST,'catalog':GATEWAY+'/v1/models'},
-        'method':'Settled Gₙ and miner payments verified directly against finalized chain events. No global private inference counts; identical buyer/miner addresses excluded. Unscored testnet, no monetary value.'}
+        'method':'Settled Gₙ and miner payments verified directly against finalized chain events. No global private inference counts; identical buyer/miner addresses excluded. Voucher campaign from block 448,897; Test-FLOP has no monetary value.'}
 
 
 def collect():

@@ -32,7 +32,7 @@ def summarize_limits(data):
     miner = data.get('sponsor', {}).get('miner', {})
     as_of = miner.get('asOf', data.get('asOf'))
     if miner.get('stale') is True or not recent(as_of):
-        return {'state': 'unknown', 'reason': 'Der Miner-Sponsor selbst liefert veraltete Daten.'}
+        return {'state': 'unknown', 'reason': 'The miner sponsor itself is reporting stale data.'}
     status = miner.get('status')
     budget = miner.get('dailyStakeBudget', {})
     def amount(value):

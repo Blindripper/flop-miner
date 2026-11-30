@@ -35,7 +35,7 @@ def admission_status():
     def public(value):
         return str(value or 'unknown').replace('\n', ' ')[:500]
 
-    lines = ['Aktueller gespeicherter Aufnahmestand (kein Ereignisverlauf):']
+    lines = ['Current saved admission snapshot (not an event history):']
     lines.append('Last admission check: ' + timestamp(watch.get('checked_at')))
     try:
         checked = dt.datetime.fromisoformat(watch.get('checked_at', ''))
@@ -44,10 +44,10 @@ def admission_status():
             lines.append('WARNING: check is stale or timestamp implausible; not evidence of current progress.')
     except (TypeError, ValueError):
         lines.append('No valid check timestamp recorded yet.')
-    lines.append('Aufnahmestatus: ' + public(watch.get('state')))
+    lines.append('Admission status: ' + public(watch.get('state')))
     lines.append(public(watch.get('detail')))
     if sponsor:
-        lines.append('Letzte Sponsorantwort: ' + timestamp(sponsor.get('checked_at'))
+        lines.append('Last sponsor response: ' + timestamp(sponsor.get('checked_at'))
                      + ' · HTTP ' + public(sponsor.get('http_status'))
                      + ' · ' + public(sponsor.get('reason')))
         lines.append('Previous sponsorship requests: ' + public(sponsor.get('attempts')))
@@ -76,7 +76,7 @@ def run(args):
 
 def snapshot(source='worker'):
     if source not in SOURCES:
-        raise ValueError('Unbekannte Testnet-Logquelle')
+        raise ValueError('Unknown testnet log source')
     with LOCK:
         cached = CACHE.get(source)
         if cached and time.monotonic()-cached['at'] < 2:

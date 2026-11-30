@@ -15,6 +15,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 import testnet
+import vouchers
 import onboarding
 import miner_runtime
 import statistics_store
@@ -154,6 +155,7 @@ def collect():
     stopped=bool(controller and controller.get('runtime_state')=='stopped' and controller.get('full_stop_verified'))
     return {'updated': utc(), 'loading': False, 'network': 'testnet', 'testnet': network,
             'onboarding': participation, 'host': host,
+            'vouchers': vouchers.snapshot((host.get('miner') or {}).get('address')) if host else {'complete': False, 'error': 'Miner address unavailable.'},
             'host_cached':cached,'host_cache_error':cache_error,'controller':controller,
             'agent_error':None if stopped or (host and not cached) else 'Hardware agent disconnected',
             'controller_error':None if controller else 'Hardware agent disconnected'}
@@ -226,7 +228,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/testnet-log':
             source = parse_qs(urlsplit(self.path).query).get('source', ['worker'])[0]
             if source not in miner_log.SOURCES:
-                return self.reply({'error': 'Unbekannte Testnet-Logquelle'}, 400)
+                return self.reply({'error': 'Unknown testnet log source'}, 400)
             if CONFIG['mode'] == 'agent':
                 return self.reply(miner_log.snapshot(source))
             result = curl_json(CONFIG['agent_url'] + '/api/testnet-log?source=' + source,
@@ -240,6 +242,7 @@ class Handler(BaseHTTPRequestHandler):
                   '/testnet.js': ('testnet.js', 'text/javascript'), '/testnet-statistics.js': ('testnet-statistics.js', 'text/javascript'),
                   '/testnet-log.js': ('testnet-log.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
         static['/model-market.js'] = ('model-market.js', 'text/javascript')
+        static['/vouchers.js'] = ('vouchers.js', 'text/javascript')
         if CONFIG['mode'] == 'dashboard' and path in static:
             filename, kind = static[path]
             return self.reply((ROOT/filename).read_bytes(), content_type=kind+'; charset=utf-8')
@@ -262,7 +265,7 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, OSError):
             return self.reply({'ok': False, 'error': 'Invalid request'}, 400)
         if action not in ('start', 'stop', 'sponsor','model-auto-on','model-auto-off','model-switch-best'):
-            return self.reply({'ok': False, 'error': 'Unbekannte Testnet-Aktion'}, 400)
+            return self.reply({'ok': False, 'error': 'Unknown testnet action'}, 400)
         if CONFIG['mode'] == 'agent':
             result, code = miner_runtime.submit(action)
             return self.reply(result, code)

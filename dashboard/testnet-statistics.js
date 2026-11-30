@@ -12,7 +12,7 @@ function paintLiveStatistics(data=statsLive){
  if(active){
   const a=data.activity;
   title=a.running?`${a.running} backend request${a.running===1?'':'s'} running`:
-   miner?.registered?(data.worker_running?'Worker waiting for work':'Worker ist stopped'):'Waiting for testnet admission';
+   miner?.registered?(data.worker_running?'Worker waiting for work':'Worker is stopped'):'Waiting for testnet admission';
   detail=a.running?`${a.inference_running} inference · ${a.calibration_running} calibration · longest request ${Math.round(a.oldest_running_seconds)} s`:
    `${statsNumber(a.completed)} successful and ${statsNumber(a.failed)} failed backend requests since backend startup.`;
   if(a.last_finished)detail+=` Last request: ${statsDate(a.last_finished.time)} (${a.last_finished.ok?'successful':'failed'}).`;
@@ -24,7 +24,7 @@ function paintLiveStatistics(data=statsLive){
  text('live-freshness',data.paused?'Paused':fresh&&data.available?'Live · '+time(data.checked_at):'Measurement unavailable');
  const gn=data.gn_calendar||state?.host?.statistics?.gn_calendar;
  for(const key of ['hour','day','week','month'])text('gn-'+key,gn?statsNumber(gn.totals[key]):'—');
- text('gn-detail','GN from completed worker turns · Europe/Berlin calendar · unscored testnet. Backend requests alone do not prove network work.');
+ text('gn-detail','GN from completed worker turns · Europe/Berlin calendar · Monday week start. Vouchers require finalized campaign issuance from block 448,897. Backend requests alone do not prove network work.');
 }
 function statsChart(statistics){
  const hours=Number($('history-range').value),metric=$('history-metric').value;
@@ -53,7 +53,7 @@ function statsChart(statistics){
   }
   element('path',{d:path,class:'avg',fill:'none'});
  }else for(const r of rows){const v=value(r);if(v>0)element('rect',{x:x(r.minute),y:y(v),width:Math.max(2,930/(hours*60)*.8),height:185-y(v),class:metric==='jobs'?'jobbar':'rewardbar'});}
- text('history-caption',`${hours} h · ${metric==='gpu'?'Mittel und Spitzen':metric==='jobs'?'Worker-Turns':'Test-FLOP laut Worker'}`);
+ text('history-caption',`${hours} h · ${metric==='gpu'?'Average and peak':metric==='jobs'?'Worker turns':'Test-FLOP reported by worker'}`);
  text('history-note',rows.length?'Minute values from received observations. Gaps remain visible; GPU load includes other programs.':'No observations are available for this period yet.');
 }
 function paintStatistics(){
@@ -74,7 +74,7 @@ function paintStatistics(){
  $('job-rows').replaceChildren(...events.slice(0,100).map(e=>{
   const row=node('tr');
   const label=e.kind==='turn'?'Turn '+e.turn:labels[e.kind]||e.kind;
-  for(const value of [statsDate(e.time),label,e.gn===undefined?'—':statsNumber(e.gn),e.paid_flop??'—',e.tx?e.tx.slice(0,12)+'…':e.kind==='turn'?(e.toploc?'TOPLOC vorhanden':'Ohne TOPLOC'):e.session_prefix||'Worker-Protokoll'])row.append(node('td',null,value));
+  for(const value of [statsDate(e.time),label,e.gn===undefined?'—':statsNumber(e.gn),e.paid_flop??'—',e.tx?e.tx.slice(0,12)+'…':e.kind==='turn'?(e.toploc?'TOPLOC present':'Without TOPLOC'):e.session_prefix||'Worker log'])row.append(node('td',null,value));
   if(e.tx)row.lastChild.title=e.tx;
   return row;
  }));

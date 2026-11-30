@@ -1,0 +1,35 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const read=name=>fs.readFileSync(path.join(__dirname,name),'utf8');
+const html=read('index.html'),ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);
+assert.equal(new Set(ids).size,ids.length,'HTML IDs must be unique');
+const create=()=>({textContent:'',disabled:false,children:[],style:{},classList:{add(){},toggle(){}},append(...x){this.children.push(...x);},replaceChildren(...x){this.children=x;},setAttribute(){},addEventListener(){}});
+const elements=Object.fromEntries(ids.map(id=>[id,create()]));
+const document={getElementById(id){assert.ok(elements[id],`Missing DOM element: ${id}`);return elements[id];},createElement:create};
+const context=vm.createContext({document,Intl,Date,BigInt,console,setInterval(){},setTimeout(){},confirm:()=>false,paintTestnet(){}});
+vm.runInContext(read('app.js').replace('refresh();setInterval(refresh,15000);setInterval(paint,5000);',''),context);
+const now=new Date().toISOString(),genesis='0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800';
+const state={network:'testnet',updated:now,testnet:{rpc_state:'healthy',last_advance:now},host:{checked_at:now,gpus:[],history:[],miner:{installed:true,registered:null,backend_running:true,controls:{start:true,stop:true}}}};
+context.sample=state;
+vm.runInContext('state=sample;paint();',context);
+assert.equal(elements['miner-start'].disabled,false,'Native Linux start must work without a Windows controller');
+assert.equal(elements['miner-stop'].disabled,false,'Native Linux stop must work without a Windows controller');
+assert.match(elements['host-status'].textContent,/chain check pending/);
+state.host_cached=true;
+vm.runInContext('paint();',context);
+assert.equal(elements['miner-start'].disabled,true,'Cached host state cannot authorize native Linux start');
+assert.equal(elements['miner-stop'].disabled,true,'Cached host state cannot authorize native Linux stop');
+vm.runInContext(read('vouchers.js'),context);
+assert.equal(vm.runInContext("voucherUnits('1')",context),'0.000000000000000001');
+assert.equal(vm.runInContext("voucherUnits('1250000000000000000')",context),'1.25');
+assert.equal(vm.runInContext(`voucherUnits('${2n**128n-1n}')`,context),'340,282,366,920,938,463,463.374607431768211455');
+assert.equal(vm.runInContext("voucherUnits('bad')",context),'—');
+context.sample.vouchers={checked_at:now,complete:true,stale:true,total_earned_raw:'1250000000000000000',total_held_raw:'0',instruments:[],cutoff:448897,through_block:450000,head:450000};
+vm.runInContext('paintVouchers();',context);
+assert.equal(elements['voucher-total'].textContent,'1.25');
+assert.equal(elements['voucher-status'].textContent,'Last confirmed snapshot');
+for(const name of ['app.js','testnet.js','testnet-statistics.js','testnet-log.js','model-market.js','vouchers.js']){
+ for(const match of read(name).matchAll(/(?:text|\$)\('([^']+)'(?=[,)])/g))assert.ok(elements[match[1]],`${name} references missing ${match[1]}`);
+}
+assert.match(html,/Gateway-listed miners/);
+assert.match(html,/week starts on Monday/);
+console.log('Public UI checks: native Linux actions, stale guards, exact English voucher formatting, retained historical totals and DOM bindings passed.');

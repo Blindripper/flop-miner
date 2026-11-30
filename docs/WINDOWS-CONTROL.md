@@ -31,3 +31,5 @@ For current-user login startup, run `windows/register-startup.ps1` with explicit
 `allow_pause_rng_tunnel` defaults to false. Enabling it is an explicit opt-in to temporarily stop the additional `cdeterministicrng-tunnel` service in the same WSL environment. Its restart intent is persisted and restored at the next explicit start. Do not enable this option for a service you do not own or have permission to pause.
 
 The native Linux configuration omits the two Windows controller fields and sends fixed actions directly to the authenticated Linux agent. Native Linux stop does not claim to stop a Windows VM or unrelated host processes.
+
+Container shutdown has a 165-second outer budget for sequential 45-second service stops and verifies the resulting inventory independently. A CLI timeout alone is not a completed stop. Repeating Stop after Docker has exited still shuts down leftover FLOP helper services without waking an already stopped distribution. Idle PackageKit or snapd processes are accepted only after their own APIs confirm no active transactions/changes. Full Windows stop requires both relevant processes and running WSL distributions to disappear.

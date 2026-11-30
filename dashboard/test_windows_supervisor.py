@@ -5,6 +5,24 @@ from unittest.mock import patch
 import windows_supervisor as control
 
 class TestWindowsLifecycle(unittest.TestCase):
+ def test_snapd_only_allows_shutdown_after_confirmed_empty_changes(self):
+  self.assertFalse(control.distro_idle(['systemd','snapd','ps']))
+  self.assertTrue(control.distro_idle(['systemd','snapd','systemd-timedat','ps'],snapd_idle=True))
+  for reply,code,allowed in [('fail',0,False),(json.dumps({'type':'sync','status-code':200,'result':[]}),0,True),(json.dumps({'type':'sync','status-code':200,'result':[{'id':'42'}]}),0,False),(json.dumps({'type':'sync','status-code':200,'result':[]}),1,False)]:
+   with self.subTest(reply=reply),patch.object(control,'running_distros',return_value=['Ubuntu-24.04']),patch.object(control,'run',side_effect=[SimpleNamespace(returncode=0,stdout='systemd\nsnapd\nps\n'),SimpleNamespace(returncode=code,stdout=reply)]):
+    if allowed:control.check_other_wsl()
+    else:
+     with self.assertRaises(RuntimeError):control.check_other_wsl()
+
+ def test_packagekit_only_allows_shutdown_after_confirmed_empty_transaction_list(self):
+  self.assertFalse(control.distro_idle(['systemd','packagekitd','ps']))
+  self.assertTrue(control.distro_idle(['systemd','packagekitd','ps'],packagekit_idle=True))
+  for code,reply,allowed in [(0,'ao 0\n',True),(0,'ao 1 "/transaction/42"',False),(1,'',False),(0,'invalid',False)]:
+   with self.subTest(reply=reply),patch.object(control,'running_distros',return_value=['Ubuntu-24.04']),patch.object(control,'run',side_effect=[SimpleNamespace(returncode=0,stdout='systemd\npackagekitd\nps\n'),SimpleNamespace(returncode=code,stdout=reply)]):
+    if allowed:control.check_other_wsl()
+    else:
+     with self.assertRaises(RuntimeError):control.check_other_wsl()
+
  def test_rng_pause_requires_explicit_configuration_and_persists_restore_intent(self):
   with patch.dict(control.CONFIG,{},clear=True),patch.object(control,'run') as run:
    control.pause_rng();run.assert_not_called()
@@ -51,16 +69,16 @@ class TestWindowsLifecycle(unittest.TestCase):
    events=[]
    def stop(action):
     events.append('miner')
-    if blocked:raise RuntimeError('Open commitment')
+    if blocked:raise RuntimeError('Offene Verpflichtung')
    def wsl(*args,**kwargs):events.append('services');return SimpleNamespace(returncode=0)
    def docker(*args,**kwargs):events.append('docker');return ''
    def run(*args,**kwargs):events.append('vm');return SimpleNamespace(returncode=0)
-   with self.subTest(blocked=blocked),patch.object(control,'ROOT',None),patch.object(control,'STATE',dict(control.STATE)),patch.object(control,'pause_marker'),patch.object(control,'processes',side_effect=[{'com.docker.backend.exe'},set()]),patch.object(control,'engine_running',return_value=True),patch.object(control,'wsl_action',side_effect=stop),patch.object(control,'wsl',side_effect=wsl),patch.object(control,'container_inventory',return_value=([],[])),patch.object(control,'check_other_wsl'),patch.object(control,'stop_keeper'),patch.object(control,'docker',side_effect=docker),patch.object(control,'run',side_effect=run):
+   with self.subTest(blocked=blocked),patch.object(control,'ROOT',None),patch.object(control,'STATE',dict(control.STATE)),patch.object(control,'pause_marker'),patch.object(control,'processes',side_effect=[{'com.docker.backend.exe'},set()]),patch.object(control,'running_distros',side_effect=[['Ubuntu-24.04'],[]]),patch.object(control,'pause_rng'),patch.object(control,'engine_running',return_value=True),patch.object(control,'wsl_action',side_effect=stop),patch.object(control,'wsl',side_effect=wsl),patch.object(control,'container_inventory',return_value=([],[])),patch.object(control,'check_other_wsl'),patch.object(control,'stop_keeper'),patch.object(control,'docker',side_effect=docker),patch.object(control,'run',side_effect=run):
     control.ACTION_LOCK.acquire();control.execute('stop')
     self.assertEqual(events,['miner'] if blocked else ['miner','services','docker','vm'])
     self.assertEqual(control.snapshot()['full_stop_verified'],not blocked)
  def test_other_container_keeps_desktop_and_vm_alive(self):
-  with patch.object(control,'ROOT',None),patch.object(control,'STATE',dict(control.STATE)),patch.object(control,'pause_marker'),patch.object(control,'processes',return_value={'com.docker.backend.exe'}),patch.object(control,'engine_running',return_value=True),patch.object(control,'wsl_action'),patch.object(control,'wsl'),patch.object(control,'container_inventory',return_value=(['unrelated'],[])),patch.object(control,'docker') as docker,patch.object(control,'run') as run:
+  with patch.object(control,'ROOT',None),patch.object(control,'STATE',dict(control.STATE)),patch.object(control,'pause_marker'),patch.object(control,'processes',return_value={'com.docker.backend.exe'}),patch.object(control,'running_distros',return_value=['Ubuntu-24.04']),patch.object(control,'pause_rng'),patch.object(control,'engine_running',return_value=True),patch.object(control,'wsl_action'),patch.object(control,'wsl'),patch.object(control,'container_inventory',return_value=(['unrelated'],[])),patch.object(control,'docker') as docker,patch.object(control,'run') as run:
    control.ACTION_LOCK.acquire();control.execute('stop')
    docker.assert_not_called();run.assert_not_called();self.assertFalse(control.snapshot()['full_stop_verified'])
  def test_unknown_actions_and_busy_control_fail_closed(self):

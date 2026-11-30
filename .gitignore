@@ -73,3 +73,9 @@ memory-release.json
 backend-activity.json
 .DS_Store
 Thumbs.db
+
+# Independent chain readers and watchdog runtime state
+membership-status.json
+vouchers.json
+vouchers.next.json
+public-status.json

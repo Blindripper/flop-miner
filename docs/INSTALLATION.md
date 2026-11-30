@@ -17,7 +17,7 @@ The agent expects these package files under `/opt/flop-testnet`:
 | `signer`, `session-keys/enclave.seed`, `audit-keys/evidence.key` | Existing identity material, root-owned with no group/other permissions |
 | `backend-preflight.json` | Actual successful local GPU/TOPLOC receipt; `passed`, `model_hash`, `decode_policy_hash` must match |
 | `sponsor.sh`, `fetch-model.sh`, `decode-policy.mjs` | Matching official onboarding, model-download and policy helpers |
-| `chain-read.mjs`, `market-read.mjs`, `market-evidence.mjs`, `market-chain-records.mjs`, `rpc-readiness.mjs` | Signerless readers copied from this repository |
+| `chain-read.mjs`, `membership-read.mjs`, `market-read.mjs`, `market-evidence.mjs`, `market-chain-records.mjs`, `rpc-readiness.mjs` | Signerless readers copied from this repository |
 
 Required environment invariants include `FLOP_NETWORK=testnet`, `FLOP_RPC=ws://host.docker.internal:19944`, `COMPOSE_PROJECT_NAME=flop-testnet-01`, `SESSION_BIND_IP=127.0.0.1` and an empty `DA_URL`. Image strings must include a version tag and SHA-256 digest and agree with `reviewed-pins.json`. Configure the [private observer RPC](PRIVATE-RPC.md) before enabling the watchers; the current implementation does not accept a public RPC fallback.
 
@@ -34,6 +34,10 @@ The optional Windows entry point is `dashboard/windows_controller.py`, with `win
 ## Starting and stopping
 
 Start verifies profile, pins, private key permissions, chain state and backend identity. An unfunded/unregistered miner starts only its backend. Stop requires fresh finalized evidence that no compute commitments remain. Sponsorship uses the existing identity and persists retry deadlines; ambiguous outcomes require reconciliation before another request.
+
+Ordinary registration/calibration polling and startup use `membership-read.mjs`, which deliberately supplies no channel-clearance evidence. Historical channels retain their last complete scan timestamp. Stop and model switching still require the complete finalized channel/reservation/forward reader; membership-only status can never authorize either action. Complete channel enumeration uses sequential pages rather than one large storage request.
+
+Install the [voucher reader's Node dependencies](VOUCHERS.md) on the independent dashboard server. It reads that server's private RPC and persists its own issuance checkpoint, including while the GPU host is stopped. The optional observer recovery service belongs on the observer server; see [PRIVATE-RPC.md](PRIVATE-RPC.md).
 
 Clicking Start also binds automatic admission to the current local public-account address in private `admission-control.json`. Missing approval or a later address mismatch blocks the watcher. No operator wallet address is hardcoded in the published source.
 

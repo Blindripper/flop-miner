@@ -18,7 +18,7 @@ def set_enabled(enabled):
     value=config();value['enabled']=bool(enabled)
     runtime.persist('model-strategy.json',value)
     runtime.persist('model-strategy-state.json',{'state':'waiting' if enabled else 'off','candidate':None,'streak':0,
-        'checked_at':runtime.utc(),'detail':'Automatik wartet auf frische Messdaten.' if enabled else 'Automatischer Modellwechsel ist ausgeschaltet.'})
+        'checked_at':runtime.utc(),'detail':'Automation is waiting for fresh measurements.' if enabled else 'Automatic model switching is disabled.'})
     if enabled:
         import model_market
         evaluate(model_market.public_snapshot())
@@ -26,19 +26,19 @@ def set_enabled(enabled):
 
 def assess(market,settings=None,previous=None,now=None):
     settings=settings or config();previous=previous or {};now=time.time() if now is None else now
-    result={'state':'waiting','detail':'Noch keine belastbare Alternative.','candidate':None,'streak':0,
+    result={'state':'waiting','detail':'No reliable alternative yet.','candidate':None,'streak':0,
             'checked_at':runtime.utc(),'scores':{},'enabled':bool(settings['enabled'])}
-    if not settings['enabled']:return {**result,'state':'off','detail':'Automatischer Modellwechsel ist ausgeschaltet.'}
+    if not settings['enabled']:return {**result,'state':'off','detail':'Automatic model switching is disabled.'}
     import model_recovery
     if model_recovery.pending():
         return {**result,'state':'recovering','detail':'GPU qualification or model recovery is running. Switching remains blocked until fallback is verified again.'}
     age=now-market.get('checked_epoch',0)
     if market.get('genesis')!=runtime.GENESIS or not -30<=age<=900:
-        return {**result,'detail':'Frische, an Testnet gebundene Marktdaten fehlen.'}
+        return {**result,'detail':'Fresh market data bound to the Testnet identity is unavailable.'}
     if not market.get('complete_24h'):
         return {**result,'detail':'The 24-hour settlement window is incomplete; automatic switching is blocked.'}
     if not market.get('gateway_healthy'):
-        return {**result,'detail':'Aktuelle Testnet-Gateway- und Angebotsdaten fehlen.'}
+        return {**result,'detail':'Current testnet gateway and offer data unavailable.'}
     cap=Decimal(str(market.get('accepted_cap') or 0))
     if cap<=0:return {**result,'detail':'Accepted network calibration unavailable. GPU fee estimates are not yet possible.'}
     for model in market.get('models',[]):

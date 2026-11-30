@@ -76,8 +76,11 @@ def running_distros():
  if p.returncode:raise RuntimeError('Could not safely inspect running WSL distributions.')
  text=p.stdout.decode('utf-16-le' if b'\x00' in p.stdout[:40] else 'utf-8',errors='replace')
  return [x.strip().lstrip('\ufeff') for x in text.splitlines() if x.strip()]
-def distro_idle(commands):
+def distro_idle(commands,*,packagekit_idle=False,snapd_idle=False):
  allowed={'systemd','systemd-journal','systemd-udevd','systemd-resolve','systemd-network','systemd-logind','systemd-timesyn','dbus-daemon','rsyslogd','cron','unattended-upgr','networkd-dispat','chronyd','chronyd-starter','polkitd','agetty','(agetty)','(sd-pam)','init','ps','docker-desktop-','wsl-pro-service','wsl-pro-status','login','(udev-worker)','plan9','sh','bash','sshd'}
+ if packagekit_idle:allowed.add('packagekitd')
+ if snapd_idle:allowed.add('snapd')
+ allowed.add('systemd-timedat')  # Standard idle systemd clock service.
  # Idle login shells are created by WSL/systemd and Docker integration. Any active
  # command/editor/server remains a separate process and is rejected below.
  return bool(commands) and commands.count('sshd')<=1 and all(x in allowed or x.startswith(('Relay(','SessionLeader','init')) for x in commands)
@@ -87,8 +90,18 @@ def check_other_wsl():
   if name not in ('Ubuntu','Ubuntu-24.04'):raise RuntimeError('Miner stopped; another WSL distribution is active. Full memory release is blocked.')
   p=run([SYSTEM32/'wsl.exe','-d',name,'-u','root','--','ps','-eo','comm='],12)
   rows=[x.strip() for x in p.stdout.splitlines() if x.strip()]
-  if p.returncode or not distro_idle(rows):
-   raise RuntimeError('Miner stopped; other work detected in Ubuntu. Full memory release is blocked.')
+  packagekit_idle=False
+  if p.returncode==0 and 'packagekitd' in rows:
+   probe=run([SYSTEM32/'wsl.exe','-d',name,'-u','root','--','busctl','--system','call','org.freedesktop.PackageKit','/org/freedesktop/PackageKit','org.freedesktop.PackageKit','GetTransactionList'],8)
+   packagekit_idle=probe.returncode==0 and probe.stdout.strip()=='ao 0'
+  snapd_idle=False
+  if p.returncode==0 and 'snapd' in rows:
+   probe=run([SYSTEM32/'wsl.exe','-d',name,'-u','root','--','curl','--silent','--show-error','--max-time','3','--unix-socket','/run/snapd.socket','http://localhost/v2/changes?select=in-progress'],6)
+   try:
+    result=json.loads(probe.stdout);snapd_idle=probe.returncode==0 and result.get('type')=='sync' and result.get('status-code')==200 and result.get('result')==[]
+   except (ValueError,AttributeError):pass
+  if p.returncode or not distro_idle(rows,packagekit_idle=packagekit_idle,snapd_idle=snapd_idle):
+   raise RuntimeError('Miner stopped; other work detected in Ubuntu ('+', '.join(sorted(set(rows)))+'). Full memory release is blocked.')
 def pause_rng():
  if CONFIG.get('allow_pause_rng_tunnel') is not True:return
  args=[SYSTEM32/'wsl.exe','-d','Ubuntu-24.04','-u','root','--','systemctl','is-active','--quiet','cdeterministicrng-tunnel']
@@ -144,31 +157,37 @@ def execute(action):
    pause_marker(True)
    update(runtime_state='stopping',full_stop_verified=False,phase='Checking commitments, then fully stopping the miner, Docker and WSL')
    names=processes()
+   distros=running_distros()
    if 'com.docker.backend.exe' in names:
     if not engine_running():raise RuntimeError('Docker is not responding; commitments and orderly miner shutdown are unconfirmed.')
-    wsl_action('stop');wsl('systemctl','stop',*UNITS)
+    wsl_action('stop')
+   if 'Ubuntu-24.04' in distros or 'com.docker.backend.exe' in names:
+    update(phase='Miner stop confirmed; stopping helper services and automatic model checks')
+    wsl('systemctl','stop',*UNITS,timeout=120)
+    pause_rng()
+   if 'com.docker.backend.exe' in names:
     other,readers=container_inventory()
     if other:raise RuntimeError('Miner stopped; other Docker projects are active. Docker/WSL shutdown is blocked.')
     if readers:docker('stop','--time','5',*readers,timeout=20)
    stop_keeper()
-   if runtime_processes(names):pause_rng()
    check_other_wsl()
    update(phase='Stopping Docker and WSL; verifying memory release on Windows')
    if 'com.docker.backend.exe' in names or 'docker desktop.exe' in names:docker('desktop','stop','--timeout','120',timeout=130)
    p=run([SYSTEM32/'wsl.exe','--shutdown'],40)
    if p.returncode:raise RuntimeError('Miner stopped; WSL shutdown unconfirmed.')
    deadline=time.monotonic()+30
-   while runtime_processes(processes()):
+   while runtime_processes(processes()) or running_distros():
     if time.monotonic()>deadline:raise RuntimeError('Miner stopped; Docker/WSL memory has not yet been fully released.')
     time.sleep(1)
    update(runtime_state='stopped',running=False,ok=True,full_stop_verified=True,desktop_running=False,runtime_processes_present=False,phase='Miner, Docker and WSL fully stopped. Windows control and dashboard remain available.')
  except Exception as error:
-  update(runtime_state='failed',running=False,ok=False,full_stop_verified=False,phase=str(error)[:600] if isinstance(error,RuntimeError) else 'Operating action unconfirmed; check controlled runtime status.')
+  message=str(error)[:600] if isinstance(error,RuntimeError) else ('Operating action timed out; retry Stop and check the status.' if isinstance(error,subprocess.TimeoutExpired) else 'Operating action unconfirmed; check controlled runtime status.')
+  update(runtime_state='failed',running=False,ok=False,full_stop_verified=False,phase=message)
  finally:ACTION_LOCK.release()
 def submit(action):
- if action not in ('start','stop'):return {'ok':False,'error':'Unbekannte Testnet-Aktion'},400
+ if action not in ('start','stop'):return {'ok':False,'error':'Unknown testnet action'},400
  if not ACTION_LOCK.acquire(blocking=False):return {'ok':False,'error':'An operating action is already running'},409
- update(running=True,action=action,ok=None,phase='Aktion angenommen')
+ update(running=True,action=action,ok=None,phase='Action accepted')
  threading.Thread(target=execute,args=(action,),daemon=True).start()
  return {'ok':True,'operation':snapshot()},202
 def tunnel_loop():

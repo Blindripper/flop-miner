@@ -3,7 +3,7 @@ function paintModelMarket(){
  const fresh=market?.network==='testnet'&&market.genesis==='0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800'&&!market.stale&&Date.now()/1000-market.checked_epoch<900;
  const enabled=!!strategy?.config?.enabled,status=strategy?.status||{};
  const paused=state?.controller?.runtime_state==='stopped'&&state.controller.full_stop_verified;
- const labels={off:'Aus',waiting:'Wartet auf Messdaten',optimal:'Active model verified',confirming:'Confirming advantage',eligible:'Check switching conditions',blocked:'Wartet auf freies Wartungsfenster',cooldown:'Wechselpause',recovering:'Qualification / fallback running'};
+ const labels={off:'Off',waiting:'Waiting for measurements',optimal:'Active model verified',confirming:'Confirming advantage',eligible:'Check switching conditions',blocked:'Waiting for a free maintenance window',cooldown:'Switching cooldown',recovering:'Qualification / fallback running'};
  text('market-freshness',paused?'Discovery paused · last saved snapshot':fresh?'Discovery active · '+time(market.checked_at):'Checking discovery');
  $('market-freshness').classList.toggle('bad',!fresh&&!paused);
  const all=fresh?market.models||[]:market?.models||[];
@@ -23,27 +23,27 @@ function paintModelMarket(){
  });
  $('market-rows').replaceChildren(...models.map((m,index)=>{
   const tr=node('tr'),name=node('td');
-  name.append(node('strong',null,m.name+(m.active?' · Aktiv':'')),node('small',null,`${(m.precision||[]).join(' / ')} · ${m.hash.slice(0,12)}…`));name.title=m.hash;
+  name.append(node('strong',null,m.name+(m.active?' · Active':'')),node('small',null,`${(m.precision||[]).join(' / ')} · ${m.hash.slice(0,12)}…`));name.title=m.hash;
   if(m.new)name.append(node('small','good','Newly discovered'));
   const d=m.demand[period],support=node('td');
-  const supportLabels={qualified:'Locally verified',too_large:'Zu wenig VRAM',incompatible:'Profil ungeeignet',failed:'Verification failed',unsupported:'Unsupported',testing:'Verification running',queued:'Verification scheduled'};
+  const supportLabels={qualified:'Locally verified',too_large:'Insufficient VRAM',incompatible:'Incompatible profile',failed:'Verification failed',unsupported:'Unsupported',testing:'Verification running',queued:'Verification scheduled'};
   support.append(node('span',m.gpu_support==='qualified'?'good':['too_large','incompatible','failed'].includes(m.gpu_support)?'bad':'muted',supportLabels[m.gpu_support]||'Review required'));
   support.append(node('small',null,m.gpu_reason));
   const discovery=node('td');discovery.append(node('span',null,m.policy_published?'Policy published':'Policy missing'),node('small',null,'Discovered '+new Date(m.first_seen*1000).toLocaleString('en-GB')));
-  const suppliers=node('td',null,m.providers===null?'—':String(m.providers));suppliers.append(node('small',null,`${m.demand.buyers} buyers · ${m.demand.sellers} ${m.demand.sellers===1?'paid miner':'paid miners'} / 24 h`));
+  const suppliers=node('td',null,m.providers===null?'—':String(m.providers));suppliers.title='Distinct miner addresses in current gateway price sources. The smaller line shows buyers and paid miners from verified 24-hour settlements. A listing does not guarantee request selection.';suppliers.append(node('small',null,`${m.demand.buyers} buyers · ${m.demand.sellers} ${m.demand.sellers===1?'paid miner':'paid miners'} / 24 h`));
   tr.append(node('td',null,String(index+1)),name,node('td',null,valid?statsNumber(d.settlements):'—'),node('td',null,valid?statsNumber(d.gn):'—'),node('td',null,valid?d.paid_flop:'—'),suppliers,support,discovery);
   return tr;
  }));
  if(!models.length){const row=node('tr'),cell=node('td',null,all.length?'No locally qualified models match the filter.':'Model discovery running …');cell.colSpan=8;row.append(cell);$('market-rows').append(row);}
- text('model-auto-state',enabled?(labels[status.state]||'Aktiv'):'Aus');
+ text('model-auto-state',enabled?(labels[status.state]||'Active'):'Off');
  text('model-auto-detail',status.detail||'Automatic switching is disabled. New models are still discovered regularly.');
- text('model-auto-toggle',enabled?'Automatik ausschalten':'Automatik einschalten');
+ text('model-auto-toggle',enabled?'Disable automation':'Enable automation');
  $('model-auto-toggle').setAttribute('aria-pressed',String(enabled));
  $('model-auto-toggle').disabled=paused||state.host_cached||(!fresh&&!enabled)||actionBusy||!!state?.host?.miner?.operation?.running;
  $('model-switch-best').disabled=paused||state.host_cached||!fresh||!enabled||status.state!=='eligible'||actionBusy||!!state?.host?.miner?.operation?.running;
  const candidate=all.find(m=>m.hash===status.candidate);
  const estimate=candidate&&status.scores?.[candidate.hash];
- text('model-auto-candidate',candidate?`${candidate.name} · Szenario ${new Intl.NumberFormat('en-GB',{maximumSignificantDigits:5}).format(Number(estimate||0))} Test-FLOP/h`:'No reliable alternative selected.');
+ text('model-auto-candidate',candidate?`${candidate.name} · Scenario ${new Intl.NumberFormat('en-GB',{maximumSignificantDigits:5}).format(Number(estimate||0))} Test-FLOP/h`:'No reliable alternative selected.');
  const fallback=strategy?.fallback;
  text('model-fallback-status',fallback?.name?`${fallback.recovery_pending?'Recovery pending':'Fallback ready'}: ${fallback.name} · last verified ${new Date(fallback.verified_at).toLocaleString('en-GB')}`:'The working model is saved as fallback before automation is enabled.');
 }

@@ -21,6 +21,7 @@ MODEL = '0x263622e42364eb7f21c7442027822c67cb37bb424232eff0803a0e9394e7d087'
 POLICY = '0x863c99fbfccf08487842655a10f1994e3c5f1f6f70f0fc9370285d7f912d8d9f'
 LOCK = threading.Lock()
 CHAIN = {'checked': 0, 'data': None}
+MEMBERSHIP = {'checked': 0, 'data': None}
 BACKEND = {'checked': 0, 'data': None}
 OPERATION = {'running': False, 'phase': 'Ready', 'ok': None}
 
@@ -127,6 +128,48 @@ def chain_read(force=False):
     return data
 
 
+def membership_read(force=False):
+    """Small finalized status read; never supplies channel-clearance evidence."""
+    global MEMBERSHIP
+    try:
+        values = configuration()
+        address = read_json('public-account.json', {})['address']
+        identity = (address, values['MODEL_HASH'])
+        ttl = 15 if MEMBERSHIP['data'] else 3
+        if not force and MEMBERSHIP.get('identity') == identity and time.monotonic() - MEMBERSHIP['checked'] < ttl:
+            return MEMBERSHIP['data']
+        result = command(['docker', 'run', '--rm', '--network', 'host',
+                          '--label', 'flop.control=testnet-reader', '--label', 'flop.genesis='+GENESIS,
+                          '-e', 'FLOP_READ_RPC='+rpc_config.DOCKER_HTTP_RPC,
+                          '-v', str(ROOT / 'rpc-readiness.mjs') + ':/app/rpc-readiness.mjs:ro',
+                          '-v', str(ROOT / 'membership-read.mjs') + ':/app/membership-read.mjs:ro',
+                          '--entrypoint', 'node', values['FLOP_CLI'], '/app/membership-read.mjs', address, values['MODEL_HASH']], 20)
+        data = json.loads(result.stdout) if result.returncode == 0 else None
+        if (not isinstance(data, dict) or data.get('genesis') != GENESIS or data.get('address') != address
+                or data.get('modelHash') != values['MODEL_HASH'] or data.get('channel_scan_complete') is not False
+                or any(data.get(k) is not None for k in ('channels','obligations','activeReservations','forwardChannels'))):
+            data = None
+        if data:
+            data['checked_at'] = utc()
+            persist('membership-status.json', data)
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.TimeoutExpired):
+        data = None
+        identity = None
+    MEMBERSHIP = {'checked': time.monotonic(), 'data': data, 'identity': identity}
+    return data
+
+
+def control_chain_read(membership=False):
+    """Retry transient RPC sync/read failures; every attempt keeps all guards."""
+    for attempt in range(3):
+        value = membership_read(force=True) if membership else chain_read(force=True)
+        if value is not None:
+            return value
+        if attempt < 2:
+            time.sleep(2)
+    return None
+
+
 def backend_read():
     global BACKEND
     try:values=configuration()
@@ -193,7 +236,7 @@ def observe(curl_json):
         pass
     running = any(c.get('Service') == 'worker' and c.get('State') == 'running' for c in containers)
     backend_running = any(c.get('Service') == 'backend' and c.get('State') == 'running' for c in containers)
-    chain = chain_read()
+    chain = membership_read()
     response = curl_json('http://127.0.0.1:8645/session/info', token=values['SESSION_AUTH_TOKEN'], timeout=4) if running else {}
     info = response.get('data', {}) if response.get('ok') else {}
     identity = info.get('modelIdentity') or {}
@@ -208,8 +251,15 @@ def observe(curl_json):
     chain_public = None
     if chain:
         chain_public = {k: chain.get(k) for k in ['block', 'checked_at', 'miner', 'cap', 'balance', 'channels', 'obligations']}
+        # Display the last complete own-channel history, explicitly dated. Never use it as a stop/switch guard.
+        history = read_json('chain-status.json', {})
+        if history.get('genesis') == GENESIS and history.get('address') == account.get('address') and isinstance(history.get('channels'), list):
+            chain_public.update(channels=history['channels'],channels_checked_at=history.get('checked_at'))
+        else:
+            chain_public['channels'] = []
+        chain_public['channel_scan_complete'] = False
     return {'installed': True, 'address': account.get('address'), 'registered': registered,
-            'calibrated': bool(identity_ok and (info.get('calibration') or {}).get('ready') is True and registered) if info else None,
+            'calibrated': bool(identity_ok and (info.get('calibration') or {}).get('ready') is True and registered) if info and registered is not None else None,
             'session_ready': session_ready, 'identity_verified': bool(identity_ok), 'worker_running': running,
             'backend_running': backend_running,
             'backend': backend_read(), 'preflight': preflight, 'model_name': values['MODEL_NAME'],
@@ -241,6 +291,34 @@ def release_idle_memory():
         return False
 
 
+def stop_containers():
+    # Compose can stop dependencies sequentially: allow 45 seconds per service,
+    # plus Docker overhead, rather than timing out midway through the backend.
+    timed_out = False
+    try:
+        result = command(compose('stop', '--timeout', '45', 'worker', 'backend', 'gpu-inventory'), 165)
+        failed = result.returncode != 0
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        failed = True
+    try:
+        result = command(compose('ps', '--all', '--format', 'json'), 15)
+        if result.returncode:
+            raise ValueError('Container inventory unavailable')
+        containers = []
+        for line in result.stdout.splitlines():
+            item = json.loads(line)
+            containers.extend(item if isinstance(item, list) else [item])
+        if any(c.get('State') not in ('exited', 'dead') for c in containers):
+            raise ValueError('Containers still active')
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        detail = 'Container shutdown timed out.' if timed_out else 'Container shutdown unconfirmed.'
+        raise RuntimeError(detail + ' Docker/WSL remain active until shutdown is confirmed.') from None
+    # A CLI timeout/error may arrive after Docker completed the operation. Only
+    # the independent inventory permits the Windows shutdown to continue.
+    return failed
+
+
 def execute(action):
     global CHAIN, BACKEND
     file_lock = None
@@ -250,7 +328,7 @@ def execute(action):
         if action=='model-auto-off':
             import model_strategy
             model_strategy.set_enabled(False)
-            phase('Modellautomatik ausgeschaltet.',ok=True)
+            phase('Model automation disabled.',ok=True)
             return
         if action!='stop':
             import model_recovery
@@ -272,7 +350,7 @@ def execute(action):
                 try:model_switch.perform()
                 except RuntimeError:pass  # Existing verified model remains usable; strategy explains the blocker.
             phase('Starting testnet services')
-            chain = chain_read(force=True)
+            chain = control_chain_read(membership=True)
             funded = bool(chain and chain.get('miner') and free_balance(chain) > 0)
             result = command(compose('up', '-d', 'backend','gpu-inventory'), 90)
             if result.returncode:
@@ -283,16 +361,15 @@ def execute(action):
                 result=command(compose('up','-d','worker'),90)
                 if result.returncode:raise RuntimeError('Worker startup unconfirmed. Check operating log.')
             phase('Services started; checking registration and calibration live.' if funded else
+                  'Backend ready; current chain confirmation is pending. Automatic worker startup will be checked again.' if chain is None else
                   'Backend ready. Worker startup awaits registration and fee funding.', ok=True)
         elif action == 'stop':
             persist('admission-control.json', {'enabled': False, 'updated_at': utc()})
             phase('Checking open testnet commitments')
-            chain = chain_read(force=True)
+            chain = control_chain_read()
             if not chain or any(chain.get(k)!=0 for k in ('obligations','activeReservations','forwardChannels')):
                 raise RuntimeError('Stop blocked: open or unconfirmed compute channels. Complete them and check again.')
-            result = command(compose('stop', '--timeout', '45', 'worker', 'backend'), 65)
-            if result.returncode:
-                raise RuntimeError('Shutdown unconfirmed; check container status.')
+            stop_containers()
             phase('Miner stopped; releasing unused WSL file cache')
             released = release_idle_memory()
             persist('memory-release.json', {'checked_at': utc(), 'released': released})
@@ -303,7 +380,7 @@ def execute(action):
             import model_strategy
             model_strategy.set_enabled(action=='model-auto-on')
             phase('Model automation enabled; checking safe conditions.' if action=='model-auto-on'
-                  else 'Modellautomatik ausgeschaltet.',ok=True)
+                  else 'Model automation disabled.',ok=True)
         elif action == 'model-switch-best':
             import model_switch
             model_switch.perform()
@@ -329,7 +406,7 @@ def execute(action):
             # a slot; a previous HTTP refusal's retry deadline still takes precedence.
             if sponsor.get('state') not in ('open', 'automatic_full'):
                 raise RuntimeError('Sponsor currently closed: ' + sponsor.get('state', 'unknown'))
-            phase('Einmalige Sponsor-Anfrage mit der bestehenden Testnet-Adresse')
+            phase('One sponsorship request using the existing testnet address')
             import os
             process_env = {**os.environ, 'FLOP_NETWORK': 'testnet', 'FLOP_RPC': values['FLOP_RPC'], 'FLOP_CLI': values['FLOP_CLI']}
             try:
@@ -378,11 +455,11 @@ def execute(action):
 
 def submit(action):
     if action not in ('start', 'stop', 'sponsor','model-auto-on','model-auto-off','model-switch-best','model-recover'):
-        return {'ok': False, 'error': 'Unbekannte Testnet-Aktion'}, 400
+        return {'ok': False, 'error': 'Unknown testnet action'}, 400
     if not (ROOT / 'miner.env').is_file():
         return {'ok': False, 'error': 'Testnet miner not configured yet'}, 409
     if not LOCK.acquire(blocking=False):
         return {'ok': False, 'error': 'A miner action is already running'}, 409
-    phase('Aktion angenommen', action=action, running=True, ok=None)
+    phase('Action accepted', action=action, running=True, ok=None)
     threading.Thread(target=execute, args=(action,), daemon=True).start()
     return {'ok': True, 'operation': dict(OPERATION)}, 202

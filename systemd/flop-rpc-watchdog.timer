@@ -1,0 +1,11 @@
+[Unit]
+Description=Check private FLOP observer progress every 30 seconds
+
+[Timer]
+OnBootSec=60
+OnUnitInactiveSec=30
+AccuracySec=2
+Unit=flop-rpc-watchdog.service
+
+[Install]
+WantedBy=timers.target

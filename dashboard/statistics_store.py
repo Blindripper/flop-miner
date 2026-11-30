@@ -318,7 +318,7 @@ def summary(address):
         'history_start': events[-1]['time'] if events else None, 'checked_at': dt.datetime.now(dt.timezone.utc).isoformat(),
         'address': address, 'public_key': public_key(address) if address else None, 'token_decimals': 18,
         'reward_evidence': 'Worker log receipt for the Settled event; not independently verified on-chain by this dashboard.',
-        'reward_value': 'Testnet-FLOP haben keinen Geldwert. Auftakt ohne Wertung; keine Mainnet-Prognose.',
+        'reward_value': 'Test-FLOP has no monetary value. Voucher campaign from block 448,897; no Mainnet forecast.',
         'totals': {'turns': len(turns), 'opened': sum(e['kind']=='opened' for e in events), 'settlements': len(settled),
             'errors': sum(e['kind']=='error' for e in events), 'gn': str(sum(int(e['gn']) for e in turns)),
             'paid_raw': str(total_raw), 'paid_flop': amount(total_raw),

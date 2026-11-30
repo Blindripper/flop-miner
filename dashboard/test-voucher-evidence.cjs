@@ -1,0 +1,12 @@
+const assert=require('node:assert/strict');
+const {unsigned,issuedForAccount}=require('./voucher-evidence.cjs');
+const ids=new Set(['instrument']);
+assert.equal(unsigned('0xffffffffffffffffffffffffffffffff'),((1n<<128n)-1n).toString());
+assert.throws(()=>unsigned(9007199254740992));assert.throws(()=>unsigned('-1'));assert.throws(()=>unsigned((1n<<128n).toString()));
+assert.equal(issuedForAccount('ledger','Transferred',['instrument','from','wallet','99'],'wallet',ids),null);
+assert.equal(issuedForAccount('assets','Issued',['instrument','wallet','99'],'wallet',ids),null);
+assert.equal(issuedForAccount('ledger','Issued',['instrument','other','99'],'wallet',ids),null);
+assert.equal(issuedForAccount('ledger','Issued',['unknown','wallet','99'],'wallet',ids),null);
+assert.deepEqual(issuedForAccount('ledger','Issued',['instrument','wallet','0x20000000000001'],'wallet',ids),{instrument:'instrument',units_raw:'9007199254740993'});
+assert.throws(()=>issuedForAccount('ledger','Issued',[],'wallet',ids));
+console.log('Voucher evidence checks passed');
