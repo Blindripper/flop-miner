@@ -1,5 +1,9 @@
 # FLOP Miner
 
+**Preferred installation method**
+
+Give your AI agent this repository and ask it to follow [AGENTS.md](AGENTS.md). The guide takes it through host discovery, GPU profile selection, private setup, and verification.
+
 Monitor a FLOP testnet miner, see why orders are accepted or declined, and track finalized payouts, fees, and vouchers from a private operator dashboard.
 
 **Linux / WSL2** · **NVIDIA RTX** · **FLOP testnet** · **Python 3.10+ for the preview**
