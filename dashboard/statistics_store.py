@@ -9,6 +9,7 @@ import sqlite3
 import subprocess
 import threading
 import time
+import session_evidence
 from zoneinfo import ZoneInfo
 
 GENESIS = '0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800'
@@ -65,6 +66,10 @@ def service_loop():
     while True:
         try:
             refresh_services(basic_run)
+            if SERVICE.get('worker',{}).get('running'):
+                import miner_runtime
+                address=miner_runtime.read_json('public-account.json',{}).get('address')
+                if address:session_evidence.refresh(basic_run,Path(DB).with_name('session-activity-evidence.json'),address)
             if SERVICE.get('worker'):ERROR=None
         except Exception:ERROR='Activity logs temporarily unavailable.'
         time.sleep(3)
@@ -156,6 +161,22 @@ def parse_event(line, container):
     elif m := re.fullmatch(r'\[session\] checkpoint throughTurn=(\d{1,10}) gn=(\d{1,39})', message):
         kind = 'checkpoint'
         data = dict(turn=int(m[1]), gn=m[2])
+    elif message.startswith('[session] turn-failed '):
+        try:
+            failure = json.loads(message.removeprefix('[session] turn-failed '))
+        except ValueError:
+            return None
+        if not isinstance(failure, dict):
+            return None
+        channel = failure.get('channelId')
+        turn = failure.get('turnIndex')
+        if not isinstance(channel, str) or not re.fullmatch(r'0x[0-9a-f]{64}', channel, re.I):
+            return None
+        if type(turn) is not int or not 0 <= turn < 2**32:
+            return None
+        kind = 'turn_failed'
+        reason = 'client_disconnect' if failure.get('reason') == 'client_disconnect' else 'turn_failed'
+        data = dict(channel=channel.lower(), turn=turn, reason=reason)
     elif re.match(r'^\[session\] error:', message):
         kind = 'error'
         data = dict(category='session_error')
@@ -196,7 +217,8 @@ def refresh_services(run):
             services[role] = {'running': state['Running'], 'started_at': state['StartedAt'], 'restarts': int(restarts)}
             if role != 'worker':
                 continue
-            key = 'cursor:'+cid
+            # Replay retained logs once to recover full channel IDs from past failures.
+            key = 'cursor:v2:'+cid
             cursor = db.execute('SELECT v FROM meta WHERE k=?', (key,)).fetchone()
             args = ['docker', 'logs', '--timestamps', '--tail', '20000']
             if cursor:
@@ -327,4 +349,5 @@ def summary(address):
             'gpu_avg': round((all_gpu['total'] or 0)/all_gpu['n'], 2) if all_gpu['n'] else None, 'gpu_peak': all_gpu['peak']},
         'services': services, 'series': sorted(buckets.values(), key=lambda r:r['minute']),
         'events': events[:500], 'events_total': len(events), 'warning': ERROR,
+        'session_evidence':session_evidence.read(Path(DB).with_name('session-activity-evidence.json'),address),
         'retention_days': 30, 'sampling_seconds': 2}

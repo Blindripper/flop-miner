@@ -13,10 +13,6 @@ FINISHED=dt.datetime.fromtimestamp(NOW-1000,dt.timezone.utc).isoformat()
 
 
 class TestModelSwitch(unittest.TestCase):
-    def setUp(self):
-        from test_support import root_owned_fixtures
-        root_owned_fixtures(self)
-
     @unittest.skipIf(os.name=='nt','Linux certificate owner and permissions')
     def test_qualified_profile_cannot_change_context_or_escape_models_directory(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(runtime,'ROOT',Path(directory)):

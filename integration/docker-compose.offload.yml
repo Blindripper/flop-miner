@@ -1,0 +1,7 @@
+services:
+  backend:
+    environment:
+      CPU_OFFLOAD_GB: "${CPU_OFFLOAD_GB:?Set CPU_OFFLOAD_GB to the locally qualified value}"
+      VLLM_WEIGHT_OFFLOADING_DISABLE_UVA: "1"
+    volumes:
+      - /opt/flop-testnet/qwen4b-offload/service.py:/opt/flop-toploc/service.py:ro

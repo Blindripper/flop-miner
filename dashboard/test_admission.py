@@ -4,10 +4,12 @@ import unittest
 from unittest.mock import patch
 import admission_watch as watch
 
+ADDRESS = '5C4iA2und8WV6mbvTBYupm2eZwtxk3wCYUM2SFHXSyQuapGp'
+
 
 class TestAdmission(unittest.TestCase):
     def fixture(self,stack,previous=None,enabled=True,miner=None):
-        values={'admission-control.json':{'enabled':enabled,'address':'fixture-address'},'public-account.json':{'address':'fixture-address'},'sponsor-result.json':previous or {}}
+        values={'admission-control.json':{'enabled':enabled,'address':ADDRESS},'public-account.json':{'address':ADDRESS},'sponsor-result.json':previous or {}}
         stack.enter_context(patch.object(watch.runtime,'read_json',side_effect=lambda name,fallback=None:values.get(name,fallback)))
         stack.enter_context(patch.object(watch.runtime,'configuration'))
         chain=stack.enter_context(patch.object(watch.runtime,'membership_read',return_value={'miner':miner,'balance':{'data':{'free':0}}}))
@@ -77,7 +79,6 @@ class TestAdmission(unittest.TestCase):
                 if funded:action.assert_called_once_with('start')
                 else:action.assert_not_called()
 
-
     def test_signer_block_is_reconciled_before_reporting_calibration(self):
         for recovered in (False,True):
             with self.subTest(recovered=recovered),ExitStack() as stack:
@@ -91,6 +92,27 @@ class TestAdmission(unittest.TestCase):
                 recover.assert_called_once_with(watch.server.curl_json)
                 self.assertEqual(note.call_args.args[0],'ready' if recovered else 'signer_blocked')
                 action.assert_not_called();http.assert_not_called()
+
+    def test_admission_hold_is_reported_instead_of_calibration_failure(self):
+        with ExitStack() as stack:
+            chain,note,action,http=self.fixture(stack,miner={'isActive':True})
+            chain.return_value['balance']['data']['free']=1
+            stack.enter_context(patch.object(watch.runtime,'observe',return_value={
+                'worker_running':True,'signer_fenced':False,'fee_policy':{'accepting':False}}))
+            watch.tick()
+            self.assertEqual(note.call_args.args[0],'admission_hold')
+            action.assert_not_called();http.assert_not_called()
+
+    def test_downtime_recovery_takes_precedence_over_fee_hold(self):
+        with ExitStack() as stack:
+            chain,note,action,http=self.fixture(stack,miner={'isActive':True})
+            chain.return_value['balance']['data']['free']=1
+            stack.enter_context(patch.object(watch.runtime,'observe',return_value={
+                'worker_running':True,'signer_fenced':False,'calibration_recovering':True,
+                'fee_policy':{'accepting':False}}))
+            watch.tick()
+            self.assertEqual(note.call_args.args[0],'calibration_recovery')
+            action.assert_not_called();http.assert_not_called()
 
 
 if __name__=='__main__':unittest.main()

@@ -26,6 +26,11 @@ class TestModelStrategy(unittest.TestCase):
             self.assertNotEqual(strategy.assess({**fixture(),**fields},self.settings,now=NOW)['state'],'eligible')
         self.assertEqual(strategy.assess(fixture(),strategy.DEFAULT,now=NOW)['state'],'off')
 
+    def test_scheduled_economics_cannot_use_optimistic_market_switching(self):
+        result=strategy.assess(fixture(),{**self.settings,'controller':'economics'},now=NOW)
+        self.assertEqual(result['state'],'scheduled')
+        self.assertIsNone(result['candidate'])
+
     def test_unqualified_or_thin_market_cannot_trigger(self):
         for field,value in [('gpu_support','unqualified'),('status','Pending'),('policy_published',False)]:
             data=fixture();data['models'][1][field]=value

@@ -5,14 +5,16 @@ from pathlib import Path
 import re
 import time
 import miner_runtime as runtime
+import model_offload
 
 FIELDS=('MODEL_NAME','MODEL_HASH','MODEL_CHECKPOINT_DIR','DECODE_POLICY','DECODE_POLICY_HASH',
-        'MAX_MODEL_LEN','MAX_NEW_TOKENS','OPENROUTER_MODEL_SLUG','TOPLOC_PRECISION','MODEL_PRECISION','GPU_MEMORY_UTILIZATION')
+        'MAX_MODEL_LEN','MAX_NEW_TOKENS','OPENROUTER_MODEL_SLUG','TOPLOC_PRECISION','MODEL_PRECISION','GPU_MEMORY_UTILIZATION')+model_offload.FIELDS
 
 
 def approved_profile(values):
     h=values.get('MODEL_HASH')
-    if h==runtime.MODEL and values.get('DECODE_POLICY_HASH')==runtime.POLICY and values.get('MAX_MODEL_LEN')=='40960':
+    if h==runtime.MODEL and values.get('DECODE_POLICY_HASH')==runtime.POLICY and values.get('MAX_MODEL_LEN')=='40960' and not model_offload.enabled(values):
+        model_offload.validate(values,{})
         return None  # Existing independently reviewed installation.
     path=runtime.ROOT/'qualified-models.json'
     if not path.is_file() or path.stat().st_mode&0o077 or path.stat().st_uid!=0:
@@ -28,26 +30,27 @@ def approved_profile(values):
         raise RuntimeError('Model, policy, profile or GPU qualification receipt is not locally qualified.')
     checkpoint=Path(values.get('MODEL_CHECKPOINT_DIR','')).resolve()
     if not checkpoint.is_relative_to((runtime.ROOT/'models').resolve()) or not checkpoint.is_dir():
-        raise RuntimeError('Qualified checkpoint missing from the private model directory.')
+        raise RuntimeError('Qualified checkpoint missing from the private models directory.')
+    model_offload.validate(values,q)
     return q
 
 
 def container_state():
     p=runtime.command(['docker','inspect','--format','{{json .State}}','flop-testnet-01-worker-1'],8)
-    if p.returncode:raise RuntimeError('Worker state unknown; switching blocked.')
+    if p.returncode:raise RuntimeError('Worker state unknown. Model switch blocked.')
     return json.loads(p.stdout)
 
 
 def safe_window(chain,worker,now=None):
     now=time.time() if now is None else now
     if not chain or chain.get('genesis')!=runtime.GENESIS:
-        return False,'Fresh finalized chain state unavailable.'
+        return False,'Fresh finalized chain data is unavailable.'
     if chain.get('obligations')!=0 or chain.get('activeReservations')!=0 or chain.get('forwardChannels')!=0:
-        return False,'Offene oder unknowne Sessions, Reservierungen oder Forward-Verpflichtungen.'
+        return False,'Unresolved sessions, reservations or forward commitments.'
     if worker.get('Running') is not False:
         return False,'Worker is running. This Mode-A package has no safe automatic drain; switching awaits a free maintenance window.'
     try:finished=dt.datetime.fromisoformat(worker['FinishedAt'].replace('Z','+00:00')).timestamp()
-    except (KeyError,ValueError):return False,'Worker shutdown time is unknown.'
+    except (KeyError,ValueError):return False,'Worker stop time is unknown.'
     if now-finished<180:return False,'Waiting for old offers to expire after worker shutdown.'
     marker=runtime.read_json('model-stopped-window.json',{})
     if marker.get('finished_at')!=worker['FinishedAt']:
@@ -68,7 +71,7 @@ def replace_fields(original,fields):
     for line in original.splitlines():
         key=line.split('=',1)[0]
         if key in fields:
-            if key in seen:raise RuntimeError('Doppeltes Modellfeld in miner.env')
+            if key in seen:raise RuntimeError('Duplicate model field in miner.env')
             line=key+'='+fields[key];seen.add(key)
         lines.append(line)
     lines.extend(key+'='+value for key,value in fields.items() if key not in seen)
@@ -88,7 +91,7 @@ def perform():
         raise RuntimeError('Miner was paused; model automation will not start services against this instruction.')
     if candidate==values['MODEL_HASH']:return
     qualified=model_market.qualifications().get(candidate,{})
-    fields={k:str(v) for k,v in qualified.get('env',{}).items() if k in FIELDS}
+    fields={k:str(qualified.get('env',{}).get(k,'')) for k in FIELDS}
     if fields.get('MODEL_HASH')!=candidate or fields.get('DECODE_POLICY_HASH') not in target.get('policies',[]):
         raise RuntimeError('Target model or decode policy not approved.')
     if any('\n' in v or '\r' in v for v in fields.values()):raise RuntimeError('Invalid model profile')

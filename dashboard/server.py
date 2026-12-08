@@ -5,6 +5,7 @@ import concurrent.futures
 import datetime as dt
 import hmac
 import json
+import re
 from pathlib import Path
 import secrets
 import shutil
@@ -16,12 +17,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 import testnet
 import vouchers
+import miner_fees
 import onboarding
 import miner_runtime
 import statistics_store
 import miner_log
 import model_market
 import model_strategy
+import request_previews
 
 ROOT = Path(__file__).resolve().parent
 CONFIG = {}
@@ -42,9 +45,9 @@ def run(args, timeout=8):
         return {'ok': False, 'output': ''}
 
 
-def curl_json(url, data=None, token=None, timeout=12):
+def curl_json(url, data=None, token=None, timeout=12, max_bytes=2000000):
     args = ['curl', '--fail-with-body', '--silent', '--show-error', '--max-time', str(timeout),
-            '--max-filesize', '2000000', '-A', 'FLOP-Control/2.0']
+            '--max-filesize', str(max_bytes), '-A', 'FLOP-Control/2.0']
     if data is not None:
         args += ['-H', 'Content-Type: application/json', '--data-binary', json.dumps(data)]
     if token:
@@ -99,6 +102,8 @@ def local_status():
             'history': (miner.get('chain') or {}).get('channels', []),
             'statistics': statistics_store.summary(miner.get('address')),
             'model_market': model_market.public_snapshot(),
+            'network_observations': miner_runtime.read_json('network-observations.json', {}),
+            'session_fee_audit': miner_runtime.read_json('own-session-fee-audit.json', {}),
             'model_strategy': model_strategy.public_snapshot(),
             'controls': miner.get('controls', {})}
 
@@ -155,7 +160,8 @@ def collect():
     stopped=bool(controller and controller.get('runtime_state')=='stopped' and controller.get('full_stop_verified'))
     return {'updated': utc(), 'loading': False, 'network': 'testnet', 'testnet': network,
             'onboarding': participation, 'host': host,
-            'vouchers': vouchers.snapshot((host.get('miner') or {}).get('address')) if host else {'complete': False, 'error': 'Miner address unavailable.'},
+            'vouchers': vouchers.snapshot((host.get('wallet') or {}).get('address')) if host else {'complete':False,'error':'Miner address unavailable.'},
+            'miner_fees': miner_fees.snapshot((host.get('wallet') or {}).get('address')) if host else {'complete':False,'error':'Miner address unavailable.'},
             'host_cached':cached,'host_cache_error':cache_error,'controller':controller,
             'agent_error':None if stopped or (host and not cached) else 'Hardware agent disconnected',
             'controller_error':None if controller else 'Hardware agent disconnected'}
@@ -228,7 +234,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/testnet-log':
             source = parse_qs(urlsplit(self.path).query).get('source', ['worker'])[0]
             if source not in miner_log.SOURCES:
-                return self.reply({'error': 'Unknown testnet log source'}, 400)
+                return self.reply({'error': 'Unbekannte Testnet-Logquelle'}, 400)
             if CONFIG['mode'] == 'agent':
                 return self.reply(miner_log.snapshot(source))
             result = curl_json(CONFIG['agent_url'] + '/api/testnet-log?source=' + source,
@@ -238,6 +244,26 @@ class Handler(BaseHTTPRequestHandler):
                     and data.get('genesis') == testnet.GENESIS and data.get('source') == source):
                 return self.reply(data)
             return self.reply({'error': 'Current testnet log unavailable'}, 502)
+        if path == '/api/request-previews':
+            entry_id = parse_qs(urlsplit(self.path).query).get('id', [None])[0]
+            if entry_id is not None and not re.fullmatch(r'[0-9a-f]{32}:[0-9a-f]{32}', entry_id):
+                return self.reply({'error': 'Invalid request ID'}, 400)
+            if CONFIG['mode'] == 'agent':
+                return self.reply(request_previews.snapshot(entry_id))
+            with LOCK:
+                controller = CACHE.get('controller') or {}
+            if controller.get('runtime_state') == 'stopped' and controller.get('full_stop_verified'):
+                return self.reply({'network': 'testnet', 'genesis': testnet.GENESIS,
+                                   'available': False, 'paused': True, 'entries': [], 'checked_at': utc()})
+            route = '/api/request-previews'+('?id='+entry_id if entry_id else '')
+            result = curl_json(CONFIG['agent_url'] + route,
+                token=Path(CONFIG['agent_token_file']).read_text().strip(), timeout=12,
+                max_bytes=12*1024*1024 if entry_id else 2000000)
+            data = result.get('data') or {}
+            if (result.get('ok') and data.get('network') == 'testnet'
+                    and data.get('genesis') == testnet.GENESIS):
+                return self.reply(data)
+            return self.reply({'error': 'Request content currently unavailable'}, 502)
         static = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
                   '/testnet.js': ('testnet.js', 'text/javascript'), '/testnet-statistics.js': ('testnet-statistics.js', 'text/javascript'),
                   '/testnet-log.js': ('testnet-log.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
@@ -265,13 +291,13 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, OSError):
             return self.reply({'ok': False, 'error': 'Invalid request'}, 400)
         if action not in ('start', 'stop', 'sponsor','model-auto-on','model-auto-off','model-switch-best'):
-            return self.reply({'ok': False, 'error': 'Unknown testnet action'}, 400)
+            return self.reply({'ok': False, 'error': 'Unbekannte Testnet-Aktion'}, 400)
         if CONFIG['mode'] == 'agent':
             result, code = miner_runtime.submit(action)
             return self.reply(result, code)
         import urllib.request
         import urllib.error
-        if action in ('start','stop') and (CONFIG.get('windows_url') or CONFIG.get('windows_token_file')):
+        if action in ('start','stop'):
             if CONFIG.get('windows_url')!='http://127.0.0.1:18768' or not CONFIG.get('windows_token_file'):
                 return self.reply({'ok':False,'error':'Independent Windows control is not configured.'},503)
             target=CONFIG['windows_url'];token_file=CONFIG['windows_token_file']

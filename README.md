@@ -1,35 +1,18 @@
 # FLOP Miner
 
-A private operator dashboard and Linux/WSL hardware agent for the FLOP testnet. Monitor the chain, prepare a GPU miner, track actual operating evidence and discover suitable models from one console.
+Monitor a FLOP testnet miner, see why orders are accepted or declined, and track finalized payouts, fees, and vouchers from a private operator dashboard.
 
-![FLOP Miner overview](docs/screenshots/overview.png)
+**Linux / WSL2** · **NVIDIA RTX** · **FLOP testnet** · **Python 3.10+ for the preview**
 
-*Screenshots use the real English dashboard with synthetic preview data. They contain no operator wallets, private hosts or live earnings.*
+[Try the dashboard](#try-the-dashboard) · [Install a miner](#install-a-miner) · [Choose an RTX profile](#choose-an-rtx-profile) · [Tour the dashboard](#tour-the-dashboard)
 
-## Features
+![FLOP Miner overview with worker status, finalized block, account balance, payouts, fees, and vouchers](docs/screenshots/overview.png)
 
-- Testnet identity and finalized block verification through a private observer RPC, with explicit stale-data states and an independent Explorer comparison.
-- GPU utilization, memory, temperature, power, sampled energy and observed worker uptime.
-- Fixed Start, Stop and Sponsor actions protected by an authenticated agent, an origin check, CSRF validation and a process lock.
-- Admission tracking with persisted sponsor cooldowns and finalized registration checks.
-- Automatic signer-fence reconciliation for exactly proven successful transactions, with explicit blocked states for uncertain outcomes and no transaction replay.
-- Live worker, backend, admission and discovery logs with credential redaction, pause and auto-scroll.
-- SQLite operating statistics, exact integer GN/payment totals, receipt deduplication and a Europe/Berlin GN calendar.
-- Independent voucher accounting from finalized campaign issuance, with separate lifetime earned totals, current holdings and durable reconciliation checkpoints.
-- Lightweight finalized membership polling, paginated full channel checks and an optional observer watchdog that restarts only a verified local stall.
-- Model demand rankings from a rolling 24-hour canonical block scan without a fixed receipt-count cap, isolated GPU/TOPLOC qualification and guarded model switching with durable fallback recovery.
-- An optional independent Windows supervisor that fully stops the miner, Docker and WSL, verifies runtime process exit, and stays reachable for the next explicit start. Login starts only the small controller, not Docker, WSL or the GPU.
-- Live registration/calibration summaries and explicitly historical host statistics when the GPU machine is stopped.
+The overview shows whether the worker is online and the chain is advancing. Payouts are gross Test-FLOP. Fees are actual network charges. Vouchers are counted from finalized issuance events.
 
-![Model market and guarded selection](docs/screenshots/model-market.png)
+## Try the dashboard
 
-The console keeps local GPU qualification, network calibration, gateway listing, worker receipts, finalized settlements and voucher issuance separate. A backend request does not automatically count as paid network work. This English publication tracks the implementation reviewed on 30 November 2026, including the voucher campaign from block 448,897. Test-FLOP has no monetary value; possible Mainnet rewards require separate terms. Verify current operator requirements before use. Screenshots remain synthetic examples and may differ slightly from the latest interface.
-
-**Reading the market figures:** gateway-listed miners are current catalog price sources. Buyers and paid miners are distinct addresses in verified 24-hour settlements. Those counts can differ; a listing does not guarantee traffic. Calendar GN and lifetime turns also use different windows. See [Activity counters and gateway routing](docs/ACTIVITY-AND-ROUTING.md).
-
-## Quick preview
-
-Python 3.10 or newer is sufficient for the synthetic preview; no wallet, Docker or credentials are needed.
+The preview runs locally with Python and synthetic data. You can explore it without a wallet, Docker, an NVIDIA card, or network access after cloning.
 
 ```bash
 git clone https://github.com/Blindripper/flop-miner.git
@@ -37,76 +20,86 @@ cd flop-miner
 python dashboard/demo.py
 ```
 
-Open **http://127.0.0.1:8765**. The preview makes no external requests and cannot start, stop or sponsor a miner. Its numbers are examples, not mining results. Stop it with Ctrl+C.
+Open [http://127.0.0.1:8765](http://127.0.0.1:8765). Miner controls are disabled in the preview. Press Ctrl+C in the terminal to stop it.
 
-## Install for real operation
+## Install a miner
 
-The production agent runs on Linux or WSL2 with Python 3.10+, curl, systemd, Docker Compose, NVIDIA Container Toolkit and a supported NVIDIA GPU. The Python dashboard uses the standard library. Node readers run inside the official FLOP CLI image, which provides their chain API dependencies.
+1. **Prepare the GPU host.** Use native Linux with the NVIDIA driver and NVIDIA Container Toolkit, or use WSL2 with the NVIDIA Windows driver and Docker Desktop's WSL2 engine. Confirm that Docker can access the GPU before downloading weights. [Docker GPU support](https://docs.docker.com/desktop/features/gpu/) · [NVIDIA CUDA on WSL](https://docs.nvidia.com/cuda/wsl-user-guide/)
+2. **Install the official FLOP testnet package in `/opt/flop-testnet`.** Verify the published checksums and image digests, create a dedicated testnet identity, and run the full-context GPU and TOPLOC preflight. Use the published context and decode policy for the selected model. [Official testnet setup](https://docs.flop.network/docs/run-miner?network=testnet)
+3. **Connect the private dashboard.** The installation guide covers the service files, private observer RPC, local credentials, and optional Windows controller. Keep the signer and runtime state on the GPU host. [Installation](docs/INSTALLATION.md) · [Private RPC](docs/PRIVATE-RPC.md) · [Windows controls](docs/WINDOWS-CONTROL.md)
+4. **Confirm readiness.** Open **Turn admission** and look for the worker, registration, calibration, signer, and chain checks. Use **Activity** to follow a received order through inference and settlement. A calibrated miner can be idle while waiting for demand.
 
-1. Install and configure the current [official FLOP testnet miner package](https://docs.flop.network/docs/run-miner#mine-on-testnet) under `/opt/flop-testnet`. Verify its published checksum and image digests. Create a dedicated identity using the official instructions and complete the local full-context GPU/TOPLOC preflight. The console does not bundle images, model weights, wallets or the official package.
-2. Prepare the installation contract in [docs/INSTALLATION.md](docs/INSTALLATION.md), including the [private RPC routes](docs/PRIVATE-RPC.md). It lists the expected files, reviewed image pins, local preflight evidence, process privileges and loopback session binding. The current readers deliberately refuse the public RPC. Do not invent a successful preflight or reduce the registered context to make a model fit.
-3. Install the dashboard and agent files from this checkout:
+### Reference configuration
 
-```bash
-sudo install -d -m 755 /opt/flop-control
-sudo cp dashboard/*.py dashboard/*.mjs dashboard/*.cjs dashboard/*.js dashboard/*.html dashboard/*.css /opt/flop-control/
-sudo cp dashboard/chain-read.mjs dashboard/membership-read.mjs dashboard/market-read.mjs dashboard/market-evidence.mjs dashboard/market-chain-records.mjs dashboard/rpc-readiness.mjs /opt/flop-testnet/
-sudo cp dashboard/signer-proof.mjs /opt/flop-testnet/
-sudo cp dashboard/backend_activity.py /opt/flop-testnet/
-sudo cp integration/docker-compose.activity.yml /opt/flop-testnet/
-```
+These settings describe the reviewed RTX 5080 deployment. Start with the official profile for your card and qualify changes locally.
 
-The activity Compose overlay adds a transparent request counter around the official backend. It does not store prompts or responses. The supplied `integration/decode-policy.*` helpers are retained for package compatibility; the official package normally supplies them already. Keep the helpers matched to the installed release.
+| Setting | Reviewed value |
+| --- | --- |
+| GPU | GeForce RTX 5080 with 16 GB VRAM under WSL2 |
+| Active model / fallback | Qwen/Qwen3-4B BF16 with qualified CPU weight offload / Qwen/Qwen3-1.7B |
+| Full context and token limit | `MAX_MODEL_LEN=40960`, `MAX_NEW_TOKENS=40960` |
+| GPU and CPU weight settings | `GPU_MEMORY_UTILIZATION=0.90`, `CPU_OFFLOAD_GB=3`, `VLLM_WEIGHT_OFFLOADING_DISABLE_UVA=1` |
+| Session offers | 1,200-second maximum duration, up to 4 turns at the worker. The reviewed fee policy normally advertises one turn publicly. |
+| Admission policy | Version 16. Standard public offer allows zero estimated loss. Trial eligibility, reserves, and pricing are evaluated separately. A one-turn channel needs at least 320 blocks remaining, plus 64 per additional turn. |
+| Reviewed package images | Worker `0.1.603`, backend `0.1.558`, CLI image `0.1.650` with CLI `0.11.0` and SDK `0.15.1`. Record and pin the full image digests locally. |
+| Chain access | Testnet runtime reviewed at `1014049`. Private observer through local port `19944`. Session listener binds to `127.0.0.1`. |
 
-The independent dashboard server also needs the reviewed Node/Polkadot dependencies for [voucher accounting](docs/VOUCHERS.md). The default module path is `/opt/flop-cli/0.10.4/node_modules`; `FLOP_VOUCHER_NODE_MODULES` can point to the same reviewed dependencies in another location. An unavailable reader retains historical evidence and reports the failure. The optional [observer watchdog](docs/PRIVATE-RPC.md#current-observations-and-optional-recovery) is installed separately on the observer host.
+Use the live policy panel and current network terms when sizing a budget. A model change needs a full local GPU/TOPLOC qualification and accepted network calibration. Wait for finalized clearance of outstanding work before switching.
 
-4. Configure private access. The following example runs both processes on one Linux host:
+## Choose an RTX profile
 
-```bash
-sudo useradd --system --no-create-home --shell /usr/sbin/nologin flopdash
-sudo install -d -m 750 -o root -g flopdash /etc/flop-control
-sudo sh -c 'umask 027; openssl rand -hex 32 > /etc/flop-control/agent-token'
-sudo chown root:flopdash /etc/flop-control/agent-token
-sudo chmod 640 /etc/flop-control/agent-token
-sudo cp config/config.agent.example.json /etc/flop-control/agent.json
-sudo cp config/config.dashboard.example.json /etc/flop-control/dashboard.json
-sudo chmod 640 /etc/flop-control/*.json
-sudo chown root:flopdash /etc/flop-control/*.json
-```
+Use the card's **dedicated VRAM**. Windows shared GPU memory does not count towards the official package requirement. Spare VRAM also matters when the GPU drives the desktop.
 
-Edit `dashboard.json`: replace the example Tailscale login and HTTPS origin with your own values. The server listens only on loopback. Its dashboard mode trusts the authenticated identity header supplied by Tailscale Serve, so keep the origin server private and use Tailscale access controls.
+| Dedicated VRAM | Example GeForce cards | What to try |
+| --- | --- | --- |
+| 24–32 GB | RTX 3090, RTX 4090, RTX 5090 | Start with the official Qwen3-8B pack if Docker sees the documented 23,774 MiB minimum and full preflight passes. |
+| 16 GB | RTX 4060 Ti 16GB, RTX 5060 Ti 16GB, RTX 5070 Ti, RTX 5080 | Start with the published Qwen3-1.7B profile. Consider the 4B offload variant after qualifying it on that exact host. |
+| 12 GB | RTX 3060 12GB, RTX 4070, RTX 5070 | Try a published smaller profile only if its full-context GPU/TOPLOC preflight passes with your desktop load. |
+| 8–10 GB | RTX 4060, RTX 3080 10GB, RTX 5060 | The documented 8B pack exceeds this capacity. Operate only with a published smaller profile that passes full qualification on your host. |
 
-5. On a native Linux installation, install and start the two core services:
+Offload moves some model weights into system RAM. It changes latency and resource use, so repeat the full-context preflight and a sustained workload test while using the display normally. A black screen or monitor signal loss calls for checking host driver and GPU event logs before resuming that workload. [Official 8B pack requirements](https://flop.network/releases/cli/miner-pack-testnet-20261128/README.md) · [NVIDIA RTX specifications](https://www.nvidia.com/en-us/geforce/graphics-cards/50-series/)
 
-```bash
-sudo cp systemd/flop-agent.service systemd/flop-control.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now flop-agent flop-control
-sudo tailscale serve --bg --https=9443 http://127.0.0.1:8765
-```
+## Tour the dashboard
 
-Open the private Tailscale URL configured as `public_origin`. For separate dashboard and GPU machines, carry the agent connection through a private tunnel and set `agent_url` accordingly; keep the same bearer token privately on both hosts. Never expose the raw agent port publicly.
+### Turn admission
 
-For Windows/WSL, run the dashboard on the independent server and follow [docs/WINDOWS-CONTROL.md](docs/WINDOWS-CONTROL.md). Start/Stop route through the Windows controller when its configuration is present; otherwise the native Linux dashboard uses the authenticated agent. An incomplete Windows controller configuration fails closed. Do not enable FLOP services for automatic WSL boot if you want full shutdown to persist until an explicit GUI start.
+![Turn admission with the public break-even offer, operating reserve, and readiness checks](docs/screenshots/turn-admission.png)
 
-6. Optionally install the three watcher units from `systemd/` and enable `flop-testnet-admission`, `flop-model-discovery` and `flop-model-qualification` after reviewing their behavior. Admission can submit sponsorship requests, and GPU qualification can download weights and temporarily use the GPU. Model switching remains disabled until explicitly enabled in the dashboard. See [docs/MODEL-MARKET.md](docs/MODEL-MARKET.md).
+Check the estimated minimum buyer budget and available operating reserve.
 
-The admission watcher also runs the bounded [signer-fence recovery check](docs/SIGNER-RECOVERY.md) for the approved installation identity. It releases a fenced signer only after an exact finalized success is independently proven and rechecked by the worker's authenticated maintenance endpoint. Missing proof, a failed transaction, unsupported workers and changed identity approval remain blocked. The dashboard identifies this state as **Signer fenced**, separately from calibration.
+![Order progress for a channel declined because too few blocks remained](docs/screenshots/order-progress.png)
 
-## Validation
+**Order progress** follows a channel through admission, inference, and settlement or refund. This example shows an order with 96 blocks remaining against a 320-block minimum.
 
-Run the Python suite with Python 3.11+ as a normal Linux/WSL user. Temporary test fixtures simulate root ownership; production permission checks still require root-owned miner keys.
+### Activity and captured content
+
+![Activity with grouped session rows, gross payout, actual fees, net payout, and standalone backend calls](docs/screenshots/activity.png)
+
+Open a row to inspect receipts and available request content. Calls link to a session only when the exact ID is present. Preflight, manual, or other unbound backend calls appear on their own. An HTTP client disconnect cancels its pending inference at the next scheduler boundary in the reviewed backend variant. The same worker can continue serving later requests. [Activity and routing](docs/ACTIVITY-AND-ROUTING.md)
+
+### Market and models
+
+![Market dashboard comparing finalized demand, provider counts, and local GPU qualification](docs/screenshots/model-market.png)
+
+Compare finalized demand and observed payouts against the number of providers and local GPU compatibility. More demand can coincide with more competition. A qualified model and a gateway listing are prerequisites for some work, and routing determines which miner receives it. [Model market and switching](docs/MODEL-MARKET.md)
+
+### Balance and vouchers
+
+![Voucher panel showing earned units, current holdings, and the block reward, inference, and agent breakdown](docs/screenshots/wallet-vouchers.png)
+
+Use the voucher source breakdown to measure finalized inference and block reward issuance. **Total earned** counts issuance. **Current holdings** can change with transfers. Campaign eligibility starts at block **448,897**. Test-FLOP has no monetary value. Any mainnet rewards depend on separate terms. [Voucher accounting](docs/VOUCHERS.md)
+
+All screenshots use the local preview with synthetic data.
+
+## Maintenance and validation
+
+Keep `miner.env`, keystores, signer material, private RPC or SSH settings, tokens, logs, receipts, and databases outside the repository. Authenticated request previews redact credentials and keep bounded content in backend memory for up to 24 hours. Restarting the backend clears the cache. [Security](SECURITY.md) · [Changelog](docs/CHANGELOG.md)
+
+Run the checks from the repository root on Linux or WSL2 with Python 3.11+ and Node.js 22+.
 
 ```bash
 python3 -m unittest discover -s dashboard -p 'test_*.py'
 python3 -m unittest discover -s rpc -p 'test_*.py'
-node --test dashboard/test-market-evidence.mjs dashboard/test-market-chain-records.mjs dashboard/test-rpc-readiness.mjs dashboard/test-voucher-evidence.cjs dashboard/test_chain_pages.cjs dashboard/test_testnet_ui.cjs dashboard/test_public_ui.cjs dashboard/test-signer-proof.mjs dashboard/test-signer-ui.cjs
+node --test dashboard/test-*.mjs dashboard/test-*.cjs dashboard/test_*.cjs
+python3 integration/test-inference-cancellation.py
 ```
-
-Hardware admission, GPU calibration and end-to-end paid mining require a configured host and network admission. The synthetic preview does not validate those external conditions.
-
-## Security and maintenance
-
-Keep `miner.env`, signer files, keystore passwords, session/audit keys, token files, qualification receipts and runtime databases outside this checkout. `.gitignore` excludes common private and generated files. See [SECURITY.md](SECURITY.md) for the publication boundary and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for upstream components.
-
-See [docs/CHANGELOG.md](docs/CHANGELOG.md) for this snapshot and unresolved upstream limitations. This is an operator integration, not a turnkey miner installer or a promise of admission, traffic, vouchers or profit.

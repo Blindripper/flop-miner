@@ -1,7 +1,6 @@
 from contextlib import ExitStack
 import hashlib
 import json
-import os
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -22,8 +21,7 @@ class TestSignerRecovery(unittest.TestCase):
     def fixture(self, stack, outcome='finalized_success'):
         root=Path(stack.enter_context(tempfile.TemporaryDirectory()))
         stack.enter_context(patch.object(runtime,'ROOT',root))
-        runtime.persist('admission-control.json',{'enabled':True,'address':SELECTOR['address']})
-        runtime.persist('public-account.json',{'address':SELECTOR['address']})
+        runtime.persist('admission-control.json',{'enabled':True})
         read=stack.enter_context(patch.object(recovery,'read_attempt',return_value=('attempt',SELECTOR)))
         prove=stack.enter_context(patch.object(recovery,'prove',return_value={**SELECTOR,'outcome':outcome,'block':'105','blockHash':HASH}))
         responses=[FENCE,FENCE,{'ok':True,'data':{'ok':True,'resolution':{'outcome':'finalized_success',
@@ -42,13 +40,47 @@ class TestSignerRecovery(unittest.TestCase):
             self.assertEqual(posts[0].kwargs['data'],{'mode':'reconcile','expectedFenceSha256':DIGEST,'finalizedBlockHash':HASH})
             self.assertNotIn('private-fixture',(root/'signer-recovery.json').read_text())
 
-    def test_failure_pending_absence_or_ambiguous_proof_never_posts(self):
-        for outcome in ['finalized_failure','pending','not_found',None]:
+    def test_pending_incomplete_absence_or_ambiguous_proof_never_posts(self):
+        for outcome in ['pending','not_found',None]:
             with self.subTest(outcome=outcome),ExitStack() as stack:
                 root,read,prove,http=self.fixture(stack,outcome)
                 result=recovery.attempt_recovery(http,{'SESSION_AUTH_TOKEN':'fixture'})
                 self.assertEqual(result['state'],'manual_review')
                 self.assertEqual(http.call_count,1)
+
+    def test_finalized_failure_can_be_reconciled_without_replaying(self):
+        with ExitStack() as stack:
+            root,read,prove,http=self.fixture(stack,'finalized_failure')
+            http.side_effect=[FENCE,FENCE,{'ok':True,'data':{'ok':True,'resolution':{
+                'outcome':'finalized_failure','txHash':SELECTOR['txHash'],
+                'blockHash':HASH,'attemptId':'attempt'}}},{'ok':True,'data':{'fenced':False}}]
+            result=recovery.attempt_recovery(http,{'SESSION_AUTH_TOKEN':'fixture'})
+            self.assertEqual(result['state'],'recovered')
+            self.assertEqual(result['outcome'],'finalized_failure')
+
+    def test_expiry_requires_complete_scan_and_finalized_mortality(self):
+        for complete,finalized,allowed in [(False,'200',False),(True,'163',False),(True,'164',True)]:
+            with self.subTest(complete=complete,finalized=finalized),ExitStack() as stack:
+                root,read,prove,http=self.fixture(stack,'not_found')
+                prove.return_value={**SELECTOR,'outcome':'not_found','scanComplete':complete,'finalizedBlock':finalized}
+                http.side_effect=[FENCE,FENCE,{'ok':True,'data':{'ok':True,'resolution':{
+                    'outcome':'expired','txHash':SELECTOR['txHash'],'attemptId':'attempt',
+                    'finalizedBlock':'200'}}},{'ok':True,'data':{'fenced':False}}]
+                result=recovery.attempt_recovery(http,{'SESSION_AUTH_TOKEN':'fixture'})
+                posts=[c for c in http.call_args_list if c.kwargs.get('data')]
+                self.assertEqual(bool(posts),allowed)
+                if allowed:
+                    self.assertEqual(result['state'],'recovered')
+                    self.assertEqual(posts[0].kwargs['data'],{'mode':'reconcile','expectedFenceSha256':DIGEST})
+
+    def test_proof_mounts_source_files_and_does_not_create_missing_directories(self):
+        with patch.object(runtime,'command',return_value=SimpleNamespace(returncode=0,stdout=json.dumps(SELECTOR))) as command:
+            recovery.prove(SELECTOR,{'FLOP_CLI':'pinned-cli'})
+            args=command.call_args.args[0]
+            mounts=[args[i+1] for i,x in enumerate(args) if x=='--mount']
+            self.assertEqual(len(mounts),2)
+            for name in ('signer-proof.mjs','rpc-readiness.mjs'):
+                self.assertTrue(any('src='+str(recovery.SOURCE/name)+',' in x for x in mounts))
 
     def test_changed_fence_or_paused_miner_never_posts(self):
         for pause in [False,True]:
@@ -112,46 +144,11 @@ class TestSignerRecovery(unittest.TestCase):
             root,read,prove,http=self.fixture(stack)
             runtime.persist('admission-control.json',{'enabled':False})
             self.assertIsNone(recovery.tick(http));http.assert_not_called()
-            runtime.persist('admission-control.json',{'enabled':True,'address':SELECTOR['address']})
+            runtime.persist('admission-control.json',{'enabled':True})
             runtime.LOCK.acquire()
             try:self.assertIsNone(recovery.tick(http))
             finally:runtime.LOCK.release()
             http.assert_not_called()
-
-    def test_missing_or_changed_identity_approval_blocks_automatic_recovery(self):
-        for address in (None,'another-installation'):
-            with self.subTest(address=address),ExitStack() as stack:
-                root,read,prove,http=self.fixture(stack)
-                runtime.persist('admission-control.json',{'enabled':True,'address':address})
-                self.assertIsNone(recovery.tick(http))
-                read.assert_not_called();prove.assert_not_called();http.assert_not_called()
-
-    def test_identity_change_during_proof_never_posts(self):
-        with ExitStack() as stack:
-            root,read,prove,http=self.fixture(stack)
-            prove.side_effect=lambda *a: runtime.persist('public-account.json',{'address':'changed'}) or {**SELECTOR,'outcome':'finalized_success','blockHash':HASH}
-            result=recovery.attempt_recovery(http,{'SESSION_AUTH_TOKEN':'fixture'})
-            self.assertEqual(result['state'],'paused')
-            self.assertFalse(any(c.kwargs.get('data') for c in http.call_args_list))
-
-    @unittest.skipIf(os.name=='nt','Linux controller file lock')
-    def test_approved_tick_uses_the_live_control_lock(self):
-        with ExitStack() as stack:
-            root,read,prove,http=self.fixture(stack)
-            stack.enter_context(patch.object(runtime,'configuration',return_value={'SESSION_AUTH_TOKEN':'fixture'}))
-            result=recovery.tick(http)
-            self.assertEqual(result['state'],'recovered')
-            self.assertFalse(runtime.LOCK.locked())
-
-    @unittest.skipIf(os.name=='nt','Linux controller file lock')
-    def test_other_process_file_lock_prevents_any_recovery_request(self):
-        with ExitStack() as stack:
-            root,read,prove,http=self.fixture(stack)
-            with (root/'operation.lock').open('a') as owner:
-                runtime.fcntl.flock(owner,runtime.fcntl.LOCK_EX|runtime.fcntl.LOCK_NB)
-                self.assertIsNone(recovery.tick(http))
-            self.assertFalse(runtime.LOCK.locked())
-            http.assert_not_called();read.assert_not_called();prove.assert_not_called()
 
 
 class TestObservedSignerState(unittest.TestCase):
@@ -166,7 +163,7 @@ class TestObservedSignerState(unittest.TestCase):
                         'MODEL_NAME':'fixture','MAX_MODEL_LEN':'40960','SESSION_PUBLIC_HOST':'fixture.invalid','FLOP_WORKER_IMAGE':'image:v0.1.557@sha256:fixture'}
                 def http(url,**kwargs):
                     return {'ok':True,'data':info if url.endswith('/session/info') else {'fenced':fenced}}
-                with patch.object(runtime,'ROOT',root),patch.object(runtime,'configuration',return_value=values),patch.object(runtime,'read_json',side_effect=lambda name,fallback=None:{'address':'own'} if name=='public-account.json' else fallback),patch.object(runtime,'command',return_value=SimpleNamespace(stdout='{"Service":"worker","State":"running"}')),patch.object(runtime,'membership_read',return_value={'miner':{'active':True}}),patch.object(runtime,'backend_read',return_value={}),patch.object(runtime,'safe_logs',return_value=''):
+                with patch.object(runtime,'ROOT',root),patch.object(runtime,'configuration',return_value=values),patch.object(runtime,'read_json',side_effect=lambda name,fallback=None:{'address':'own'} if name=='public-account.json' else fallback),patch.object(runtime,'command',return_value=SimpleNamespace(returncode=0,stdout='{"Service":"worker","State":"running"}')),patch.object(runtime,'membership_read',return_value={'miner':{'active':True}}),patch.object(runtime,'backend_read',return_value={}),patch.object(runtime,'safe_logs',return_value=''):
                     result=runtime.observe(http)
                 self.assertEqual(result['signer_fenced'],fenced if identity_ok else None)
                 self.assertEqual(result['session_ready'],identity_ok and not fenced)

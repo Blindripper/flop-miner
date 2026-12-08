@@ -30,7 +30,7 @@ def state(model_hash,status,detail,**fields):
 
 def memory_failure(text,context):
     match=re.search(r'([\d.]+) GiB KV cache is needed.*?available KV cache memory \(([\d.]+) GiB\)',text,re.S)
-    if match:return f'GPU test failed: {context:,} tokens require {match[1]} GiB KV cache; the backend test had {match[2]} GiB available. Context remains unchanged.'
+    if match:return f'GPU test failed: {context:,} tokens require {match[1]} GiB of KV cache. The test had {match[2]} GiB available. Context remains unchanged.'
     return 'Backend cannot start with the full registered profile; automatic switching to this profile is blocked.'
 
 
@@ -42,7 +42,7 @@ def memory_floor(config,weights_bytes,context):
     layers=int(config['num_hidden_layers']);heads=int(config['num_attention_heads'])
     kv=int(config.get('num_key_value_heads',heads));dim=int(config.get('head_dim',int(config['hidden_size'])//heads))
     if not 0<layers<=256 or not 0<kv<=heads<=256 or not 0<dim<=1024 or not 0<context<=262144 or weights_bytes<=0:
-        raise ValueError('Unplausibles Speicherprofil')
+        raise ValueError('Invalid memory profile')
     cache=2*layers*kv*dim*context*2  # K + V, full context, BF16; excludes extra runtime overhead.
     return {'weights_bytes':weights_bytes,'kv_bytes':cache,'lower_bound_mib':(weights_bytes+cache)/2**20}
 
@@ -59,7 +59,7 @@ def metadata(model,manifest,gpu):
         return old
     if model['status']!='Verified':return state(h,'unsupported','Not yet Verified on testnet.',key=key)
     if model.get('min_vram_mib',0)>gpu['memory_mib']:
-        return state(h,'too_large',f'Published profile requires at least {model["min_vram_mib"]:,.0f} MiB; available {gpu["memory_mib"]:,.0f} MiB.',key=key)
+        return state(h,'too_large',f'The published profile requires at least {model["min_vram_mib"]:,.0f} MiB; available {gpu["memory_mib"]:,.0f} MiB.',key=key)
     state(h,'checking','Checking published profile and revision-pinned weight/KV sizes.',key=key)
     entry=manifest.get('models',{}).get(h,{})
     policies=entry.get('decode_policies',{})
@@ -84,7 +84,7 @@ def metadata(model,manifest,gpu):
     shared={'key':key,'repo':repo,'revision':revision,'policy_hash':policy_hash,'policy':policy,
             'context':context,'output':output,**floor}
     if floor['lower_bound_mib']>gpu['memory_mib']:
-        return state(h,'too_large',f'Weights and BF16 KV cache for {context:,} tokens already require {floor["lower_bound_mib"]:,.0f} MiB; available {gpu["memory_mib"]:,.0f} MiB. Additional runtime memory is required.',**shared)
+        return state(h,'too_large',f'Weights and BF16 KV cache for {context:,} tokens require {floor["lower_bound_mib"]:,.0f} MiB; available {gpu["memory_mib"]:,.0f} MiB. The runtime needs additional memory.',**shared)
     return state(h,'queued','Memory preflight passed. Real GPU/TOPLOC test is pending.',**shared)
 
 
@@ -130,7 +130,7 @@ def probe(model,profile,path,gpu):
         fields['GPU_MEMORY_UTILIZATION']=utilization
         envfile=runtime.ROOT/'model-probe.env'
         envfile.write_text('\n'.join(k+'='+v for k,v in fields.items())+'\n',encoding='utf-8');envfile.chmod(0o600)
-        state(model['hash'],'testing',f'Live BF16 GPU test with {profile["context"]:,} tokens and {float(utilization)*100:.0f}% memory budget.')
+        state(model['hash'],'testing',f'Echter BF16-GPU-Test mit {profile["context"]:,} Tokens und {float(utilization)*100:.0f} % Speicherbudget.')
         result=runtime.command(['docker','run','-d','--name',model_recovery.PROBE,'--label','flop.control=testnet-qualification',
             '--label','flop.genesis='+runtime.GENESIS,'--network','none','--gpus','all','--shm-size','16g',
             '--env-file',str(envfile),'-v',str(path)+':/models/checkpoint:ro',pins['miner-vllm-toploc']],30)
@@ -179,13 +179,13 @@ def run_one(model,profile,gpu):
     if not runtime.read_json('admission-control.json',{}).get('enabled'):
         return state(model['hash'],'queued','Miner is paused; GPU testing will not start services against this instruction.')
     safe,reason=model_switch.safe_window(runtime.chain_read(),model_switch.container_state())
-    if not safe:return state(model['hash'],'queued','GPU test awaits a free maintenance window: '+reason)
+    if not safe:return state(model['hash'],'queued','GPU test waiting for a maintenance window: '+reason)
     path=checkpoint(model,profile)
     with (runtime.ROOT/'operation.lock').open('a') as lock:
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:return state(model['hash'],'queued','Another miner action is running; GPU test is waiting.')
         safe,reason=model_switch.safe_window(runtime.chain_read(force=True),model_switch.container_state())
-        if not safe:return state(model['hash'],'queued','GPU test awaits a free maintenance window: '+reason)
+        if not safe:return state(model['hash'],'queued','GPU test waiting for a maintenance window: '+reason)
         fallback=model_recovery.capture()
         model_recovery.start_transaction(fallback,model['hash'],kind='qualification')
         result=None

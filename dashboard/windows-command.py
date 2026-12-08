@@ -5,7 +5,7 @@ def main():
  if len(sys.argv)!=2 or sys.argv[1] not in ('start','stop'):return 2
  action=sys.argv[1];result,code=runtime.submit(action)
  if code==202:
-  deadline=time.monotonic()+560
+  deadline=time.monotonic()+(2450 if action=='stop' else 560)
   while runtime.OPERATION.get('running') and time.monotonic()<deadline:time.sleep(.25)
   result=dict(runtime.OPERATION)
  ok=code==202 and result.get('ok') is True and not result.get('running')

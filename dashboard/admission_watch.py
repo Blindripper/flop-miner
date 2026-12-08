@@ -26,11 +26,11 @@ def action(name):
 
 
 def tick():
-    control = runtime.read_json('admission-control.json',{})
-    if not control.get('enabled',False):
+    control = runtime.read_json('admission-control.json', {})
+    if not control.get('enabled', False):
         note('paused','Automatic admission is paused. Start Miner enables it again.')
         return
-    if not control.get('address') or runtime.read_json('public-account.json',{}).get('address')!=control['address']:
+    if not control.get('address') or runtime.read_json('public-account.json', {}).get('address') != control['address']:
         raise RuntimeError('Testnet address does not match the approved identity.')
     runtime.configuration()
     chain=runtime.membership_read()
@@ -49,6 +49,13 @@ def tick():
                 note('signer_blocked',signer_recovery.DETAIL,
                      recovery=runtime.read_json('signer-recovery.json', {}),cap=(chain or {}).get('cap'))
                 return
+        if observed.get('worker_running') and observed.get('calibration_recovering'):
+            note('calibration_recovery','The worker renews calibration automatically after downtime. It waits for fresh verified jobs and finalized renewal.',cap=chain.get('cap'))
+            return
+        if observed.get('fee_policy') and observed['fee_policy'].get('accepting') is not True:
+            note('admission_hold','Admission paused. See Turn admission for the reason.',
+                 fee_policy=observed['fee_policy'],cap=(chain or {}).get('cap'))
+            return
         if not observed.get('worker_running'):
             if not runtime.backend_read().get('available'):
                 note('backend_wait','Registered; verified backend not ready yet.')

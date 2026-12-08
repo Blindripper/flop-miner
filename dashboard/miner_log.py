@@ -27,13 +27,13 @@ def admission_status():
             parsed = (dt.datetime.fromtimestamp(value, dt.timezone.utc)
                       if isinstance(value, (int, float)) else dt.datetime.fromisoformat(value))
             if parsed.tzinfo is None:
-                return 'unknown'
+                return 'unbekannt'
             return parsed.astimezone(ZoneInfo('Europe/Berlin')).strftime('%d.%m.%Y %H:%M:%S %Z')
         except (ValueError, TypeError, OverflowError, OSError):
-            return 'unknown'
+            return 'unbekannt'
 
     def public(value):
-        return str(value or 'unknown').replace('\n', ' ')[:500]
+        return str(value or 'unbekannt').replace('\n', ' ')[:500]
 
     lines = ['Current saved admission snapshot (not an event history):']
     lines.append('Last admission check: ' + timestamp(watch.get('checked_at')))
@@ -44,13 +44,13 @@ def admission_status():
             lines.append('WARNING: check is stale or timestamp implausible; not evidence of current progress.')
     except (TypeError, ValueError):
         lines.append('No valid check timestamp recorded yet.')
-    lines.append('Admission status: ' + public(watch.get('state')))
+    lines.append('Aufnahmestatus: ' + public(watch.get('state')))
     lines.append(public(watch.get('detail')))
     if sponsor:
-        lines.append('Last sponsor response: ' + timestamp(sponsor.get('checked_at'))
+        lines.append('Latest sponsor response: ' + timestamp(sponsor.get('checked_at'))
                      + ' · HTTP ' + public(sponsor.get('http_status'))
                      + ' · ' + public(sponsor.get('reason')))
-        lines.append('Previous sponsorship requests: ' + public(sponsor.get('attempts')))
+        lines.append('Sponsorship attempts: ' + public(sponsor.get('attempts')))
         if sponsor.get('retry_at'):
             lines.append('Earliest next sponsorship request: ' + timestamp(sponsor['retry_at'])
                          + ' (other prerequisites will be checked again).')
@@ -76,7 +76,7 @@ def run(args):
 
 def snapshot(source='worker'):
     if source not in SOURCES:
-        raise ValueError('Unknown testnet log source')
+        raise ValueError('Unbekannte Testnet-Logquelle')
     with LOCK:
         cached = CACHE.get(source)
         if cached and time.monotonic()-cached['at'] < 2:

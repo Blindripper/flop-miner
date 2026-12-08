@@ -1,5 +1,5 @@
 let logTimer=null,logRequest=0,logPaused=false;
-const logLabels={running:'running',exited:'stopped',created:'not started yet',restarting:'restarting',active:'active',inactive:'inactive',unknown:'Status unknown'};
+const logLabels={running:'running',exited:'stopped',created:'not started yet',restarting:'restarting',active:'active',inactive:'inactive',unknown:'Unknown state'};
 async function refreshMinerLog(){
  clearTimeout(logTimer);
  if(logPaused||document.hidden)return;
@@ -16,7 +16,7 @@ async function refreshMinerLog(){
   box.scrollTop=$('log-follow').checked?box.scrollHeight:previous;
   text('log-freshness','Live · '+time(data.checked_at));
   $('log-freshness').classList.remove('bad');
-  text('log-status',`${logLabels[data.state]||data.state} · last checked ${time(data.checked_at)} · updates every 2 seconds`+(source==='worker'&&data.state!=='running'?' · Last saved worker entries; the miner is not currently performing work.':''));
+  text('log-status',`${logLabels[data.state]||data.state} · last checked ${time(data.checked_at)} · refreshes every 2 seconds`+(source==='worker'&&data.state!=='running'?' · Last saved worker entries; the miner is not currently performing work.':''));
  }catch(error){
   if(sequence!==logRequest||logPaused)return;
   text('log-freshness','Disconnected');$('log-freshness').classList.add('bad');
@@ -30,7 +30,7 @@ $('log-source').addEventListener('change',()=>{
 });
 $('log-pause').addEventListener('click',()=>{
  logPaused=!logPaused;++logRequest;clearTimeout(logTimer);
- text('log-pause',logPaused?'Fortsetzen':'Pausieren');$('log-pause').setAttribute('aria-pressed',String(logPaused));
+ text('log-pause',logPaused?'Resume':'Pause');$('log-pause').setAttribute('aria-pressed',String(logPaused));
  if(logPaused){text('log-freshness','Paused');text('log-status','Display paused. The miner continues running.');}
  else refreshMinerLog();
 });

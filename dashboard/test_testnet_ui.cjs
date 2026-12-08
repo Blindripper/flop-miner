@@ -6,7 +6,7 @@ const good={rpc_ok:true,rpc_state:'healthy',health:{peers:5,isSyncing:false},cha
  local_finalized_lag:8,sync_lag:0,last_advance:new Date(now-5000).toISOString()};
 let status=view(good,true,now);
 assert.equal(status.warning,false); // An unavailable Explorer does not imply an unhealthy private RPC.
-assert.match(status.referenceText,/Explorer temporarily/);
+assert.match(status.referenceText,/Explorer temporarily unavailable/);
 const ref={finalized_block:1000,observed_at:now/1000-25,cached:true};
 status=view({...good,explorer_reference:ref,finalized_lag:0},true,now);
 assert.match(status.referenceText,/last comparison/);
@@ -34,9 +34,9 @@ assert.match(status.finality,/also delayed at the official RPC/);
 assert.match(status.detail,/identical hash/);
 for(const change of [{hash:'other'},{block:101},{chain_time:now/1000-121},{observed_at:now/1000-61},
  {observed_at:now/1000+1}]){
- assert.doesNotMatch(view({...shared,shared_finality_reference:{...shared.shared_finality_reference,...change}},true,now).finality,/also delayed/);
+ assert.doesNotMatch(view({...shared,shared_finality_reference:{...shared.shared_finality_reference,...change}},true,now).finality,/at the official RPC/);
 }
-assert.doesNotMatch(view(shared,false,now).finality,/also delayed/);
-assert.doesNotMatch(view({...shared,health:{peers:0,isSyncing:false}},true,now).finality,/also delayed/);
-assert.doesNotMatch(view({...shared,explorer_reference:{...ref,cached:false},finalized_lag:40},true,now).finality,/also delayed/);
+assert.doesNotMatch(view(shared,false,now).finality,/at the official RPC/);
+assert.doesNotMatch(view({...shared,health:{peers:0,isSyncing:false}},true,now).finality,/at the official RPC/);
+assert.doesNotMatch(view({...shared,explorer_reference:{...ref,cached:false},finalized_lag:40},true,now).finality,/at the official RPC/);
 console.log('Dashboard RPC/Explorer regression scenarios passed.');

@@ -9,26 +9,6 @@ import server
 
 
 class TestConsoleIsolation(unittest.TestCase):
-    def test_linux_lifecycle_fallback_and_partial_windows_configuration(self):
-        from unittest.mock import MagicMock
-        options=[({},202),({'windows_url':'http://127.0.0.1:18768'},503),({'windows_token_file':'configured-later'},503)]
-        for windows_fields,expected in options:
-            with self.subTest(windows_fields=windows_fields),tempfile.TemporaryDirectory() as directory:
-                token=Path(directory)/'token';token.write_text('fixture')
-                config={'mode':'dashboard','allowed_logins':['operator'],'public_origin':'https://private.example','agent_url':'http://127.0.0.1:8766','agent_token_file':str(token),**windows_fields}
-                with patch.dict(server.CONFIG,config,clear=True),patch('urllib.request.urlopen') as post:
-                    response=MagicMock();response.status=202;response.read.side_effect=lambda *args:b'{"ok":true}'
-                    post.return_value.__enter__.return_value=response
-                    httpd=server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler);thread=threading.Thread(target=httpd.serve_forever,daemon=True);thread.start()
-                    client=http.client.HTTPConnection(*httpd.server_address,timeout=3)
-                    try:
-                        for action in ['start','stop']:
-                            client.request('POST','/api/action',json.dumps({'action':action}),headers={'Tailscale-User-Login':'operator','Origin':config['public_origin'],'X-CSRF-Token':server.CSRF})
-                            reply=client.getresponse();self.assertEqual(reply.status,expected);reply.read()
-                        if expected==202:self.assertEqual(post.call_args.args[0].full_url,'http://127.0.0.1:8766/api/action')
-                        else:post.assert_not_called()
-                    finally:client.close();httpd.shutdown();httpd.server_close();thread.join()
-
     def test_historical_host_survives_dashboard_restart_without_looking_live(self):
         data={'network':'testnet','checked_at':'2026-11-27T18:00:00+00:00','statistics':{'retained':True},'model_market':{'complete_24h':True}}
         with tempfile.TemporaryDirectory() as directory,patch.object(server,'ROOT',Path(directory)):

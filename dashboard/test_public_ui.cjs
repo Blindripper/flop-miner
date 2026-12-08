@@ -4,8 +4,8 @@ const html=read('index.html'),ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m
 assert.equal(new Set(ids).size,ids.length,'HTML IDs must be unique');
 const create=()=>({textContent:'',disabled:false,children:[],style:{},classList:{add(){},toggle(){}},append(...x){this.children.push(...x);},replaceChildren(...x){this.children=x;},setAttribute(){},addEventListener(){}});
 const elements=Object.fromEntries(ids.map(id=>[id,create()]));
-const document={getElementById(id){assert.ok(elements[id],`Missing DOM element: ${id}`);return elements[id];},createElement:create};
-const context=vm.createContext({document,Intl,Date,BigInt,console,setInterval(){},setTimeout(){},confirm:()=>false,paintTestnet(){}});
+const document={querySelectorAll(){return [];},getElementById(id){assert.ok(elements[id],`Missing DOM element: ${id}`);return elements[id];},createElement:create};
+const context=vm.createContext({document,window:{},Intl,Date,BigInt,console,setInterval(){},setTimeout(){},confirm:()=>false,paintTestnet(){}});
 vm.runInContext(read('testnet.js'),context);
 vm.runInContext(read('app.js').replace('refresh();setInterval(refresh,15000);setInterval(paint,5000);',''),context);
 const now=new Date().toISOString(),genesis='0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800';
@@ -28,9 +28,10 @@ context.sample.vouchers={checked_at:now,complete:true,stale:true,total_earned_ra
 vm.runInContext('paintVouchers();',context);
 assert.equal(elements['voucher-total'].textContent,'1.25');
 assert.equal(elements['voucher-status'].textContent,'Last confirmed snapshot');
+const programmaticIds=new Set([...read('testnet-statistics.js').matchAll(/\.id='([^']+)'/g)].map(m=>m[1]));
 for(const name of ['app.js','testnet.js','testnet-statistics.js','testnet-log.js','model-market.js','vouchers.js']){
- for(const match of read(name).matchAll(/(?:text|\$)\('([^']+)'(?=[,)])/g))assert.ok(elements[match[1]],`${name} references missing ${match[1]}`);
+ for(const match of read(name).matchAll(/(?:text|\$)\('([^']+)'(?=[,)])/g))assert.ok(elements[match[1]]||programmaticIds.has(match[1]),`${name} references missing ${match[1]}`);
 }
-assert.match(html,/Gateway-listed miners/);
-assert.match(html,/week starts on Monday/);
+assert.match(html,/Gateway providers/);
+assert.match(html,/<html lang="en">/);
 console.log('Public UI checks: native Linux actions, stale guards, exact English voucher formatting, retained historical totals and DOM bindings passed.');

@@ -20,12 +20,28 @@ def model(h=H):
 
 
 class TestModelMarket(unittest.TestCase):
+    def test_competition_counts_only_paid_peers_in_the_current_hour(self):
+        payouts=[
+            ('1',NOW-3,'buyer-a','peer',market.DISCOUNT_LOW),
+            ('2',NOW-4,'buyer-a','another-peer',market.DISCOUNT_HIGH),
+            ('3',NOW-5,'buyer-b','own',market.DISCOUNT_LOW),
+            ('4',NOW-3601,'buyer-c','peer',market.DISCOUNT_LOW),
+            ('5',NOW-5,'same','same',market.DISCOUNT_LOW),
+        ]
+        rows=[{'id':i,'time':stamp,'agent':agent,'miner':miner,'model':H,'gn':'1','paid_raw':str(paid)}
+              for i,stamp,agent,miner,paid in payouts]
+        result=market.aggregate(rows+[rows[0]],[model()],now=NOW,own='own')[H]
+        peers=result['competition_1h']
+        self.assertEqual((result['own_1h'],result['24h']['settlements']),(1,4))
+        self.assertEqual((peers['settlements'],peers['miners'],peers['discount_settlements'],peers['discount_buyers']),(2,2,1,1))
+        self.assertEqual(sum(count for lower,count in peers['histogram']),2)
+
     def test_paused_market_scans_chain_without_querying_gpu(self):
         for known in [{'name':'RTX 5080','memory_mib':16303},{}]:
             saved={'admission-control.json':{'enabled':False},'model-market.json':{'gpu':known}}
             cache=Mock();cache.checkpoint.return_value=None
             cache.accept.return_value={'records':[],'complete':True,'coverage':{'remaining_blocks':0}}
-            with self.subTest(known=known),patch.object(runtime,'command',return_value=SimpleNamespace(returncode=0,stdout='{}')) as command,patch.object(runtime,'persist'),patch.object(runtime,'read_json',side_effect=lambda n,fallback=None:saved.get(n,fallback)),patch.object(market,'build',return_value={}) as build:
+            with self.subTest(known=known),patch.object(runtime,'command',return_value=SimpleNamespace(returncode=0,stdout='{}\n{}')) as command,patch.object(runtime,'persist'),patch.object(runtime,'read_json',side_effect=lambda n,fallback=None:saved.get(n,fallback)),patch.object(market,'build',return_value={}) as build:
                 if known:
                     data=market.collect_batch({'FLOP_CLI':'pinned'},cache,{},{},{},[])
                     self.assertTrue(data['gpu_identity_cached'])
@@ -45,17 +61,37 @@ class TestModelMarket(unittest.TestCase):
         row={'id':'event:1','model':H,'time':NOW-5,'gn':'123','paid_raw':'42','agent':'buyer','miner':'seller','self_trade':False}
         older={**row,'id':'event:2'}
         chain={'network':'testnet','genesis':runtime.GENESIS,'block':20,'block_hash':'0xhead','chain_time':NOW,
-               'models':[model()],'records':[row],'rejected':0}
+               'models':[model()]}
         cache=Mock()
         cache.checkpoint.return_value=None
         cache.accept.return_value={'records':[row,older],'complete':True,'coverage':{'remaining_blocks':0}}
-        commands=[SimpleNamespace(returncode=0,stdout=json.dumps(chain)),SimpleNamespace(stdout='RTX 5080, 16303')]
+        output=json.dumps(chain)+'\n'+json.dumps({'records':[row],'rejected':0})
+        commands=[SimpleNamespace(returncode=0,stdout=output),SimpleNamespace(stdout='RTX 5080, 16303')]
         with patch.object(runtime,'command',side_effect=commands),patch.object(runtime,'persist') as persist,patch.object(runtime,'read_json',return_value={}),patch.object(runtime,'env',return_value={}),patch.object(market,'qualifications',return_value={}),patch.object(market.time,'time',return_value=NOW):
             data=market.collect_batch({'FLOP_CLI':'pinned'},cache,{}, {},{},[])
         self.assertTrue(data['complete_24h'])
         self.assertEqual(data['verified_receipts'],2)
         self.assertEqual(data['models'][0]['demand']['24h']['settlements'],2)
         self.assertEqual(persist.call_args_list[0].args[1]['mode'],'canonical-scan-v1')
+
+    def test_archive_timeout_publishes_finalized_models_without_enabling_market_relay(self):
+        chain={'network':'testnet','genesis':runtime.GENESIS,'block':20,'block_hash':'0xhead',
+               'chain_time':NOW,'models':[{**model(),'policies':None}]}
+        cache=Mock()
+        cache.checkpoint.return_value=None
+        cache.snapshot.return_value={'records':[],'complete':True,'coverage':{'remaining_blocks':0}}
+        commands=[SimpleNamespace(returncode=124,stdout=json.dumps(chain)+'\n'),SimpleNamespace(stdout='RTX 5080, 16303')]
+        with patch.object(runtime,'command',side_effect=commands) as command,patch.object(runtime,'persist') as persist,patch.object(runtime,'read_json',return_value={}),patch.object(runtime,'env',return_value={}),patch.object(market.time,'time',return_value=NOW):
+            data=market.collect_batch({'FLOP_CLI':'pinned'},cache,{},{},{},[])
+            self.assertIsNone(market.publish_worker_market(data))
+        self.assertEqual([entry['hash'] for entry in data['models']],[H])
+        self.assertEqual(data['models'][0]['policies'],[])
+        self.assertFalse(data['models'][0]['policy_published'])
+        self.assertFalse(data['complete_24h'])
+        self.assertEqual(data['market_error'],'reader_timeout')
+        self.assertEqual(persist.call_args.args[1]['market_error'],'reader_timeout')
+        self.assertEqual(command.call_count,2)
+        cache.accept.assert_not_called()
 
     def test_gpu_qualification_is_bound_to_device_policy_and_images(self):
         chain={'network':'testnet','genesis':runtime.GENESIS,'block':20,'block_hash':'0xhead','chain_time':NOW,'models':[model()],'records':[]}

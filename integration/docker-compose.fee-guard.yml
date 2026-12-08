@@ -1,0 +1,6 @@
+services:
+  worker:
+    volumes:
+      - /opt/flop-testnet/fee-guard/miner-worker.mjs:/repo/sdk/miner-worker/miner-worker.mjs:ro
+      - /opt/flop-testnet/fee-guard/fee-guard.mjs:/repo/sdk/miner-worker/fee-guard.mjs:ro
+      - /opt/flop-testnet/fee-guard/rpc-readiness.mjs:/repo/sdk/miner-worker/rpc-readiness.mjs:ro
