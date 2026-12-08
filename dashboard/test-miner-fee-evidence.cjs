@@ -1,0 +1,21 @@
+const assert=require('node:assert/strict');
+const {locateBlocks,validateRecords,channelBinding}=require('./miner-fee-evidence.cjs');
+(async()=>{
+ const transitions=[{block:14,count:1},{block:17,count:3},{block:50,count:4},{block:99,count:7}];
+ const read=async n=>transitions.filter(x=>x.block<=n).at(-1)?.count||0;
+ assert.deepEqual(await locateBlocks(read,100,7,0,7),[14,17,50,99]);
+ assert.deepEqual(await locateBlocks(read,100,7,2,4),[17,50]);
+ assert.deepEqual(await locateBlocks(read,100,7,4,7),[99]);
+ assert.deepEqual(await locateBlocks(read,100,7,7,7),[]);
+ await assert.rejects(locateBlocks(async()=>8,100,7,0,7),/Non-monotonic/);
+ await assert.rejects(locateBlocks(read,100,7,-1,7),/Invalid/);
+ const row={nonce:0,block:14,index:0,hash:'0x'+'a'.repeat(64),tx:'0x'+'b'.repeat(64),success:false,fee_raw:'9007199254740993123456789'};
+ assert.equal(validateRecords([row],0,1)[0].fee_raw,row.fee_raw);
+ assert.throws(()=>validateRecords([],0,1),/Incomplete/);
+ assert.throws(()=>validateRecords([row,{...row,nonce:1}],0,2),/Invalid/);
+ assert.throws(()=>validateRecords([{...row,fee_raw:'-1'}],0,1),/Invalid/);
+ const method={section:'computeChannel',meta:{args:[{name:'channelId'},{name:'turn_index'}]},args:[{toHex:()=>'0x'+'c'.repeat(64)},{toString:()=>'3'}]};
+ assert.deepEqual(channelBinding(method),{association_schema:1,channel:'0x'+'c'.repeat(64),turn:3});
+ assert.deepEqual(channelBinding({...method,section:'balances'}),{association_schema:1,channel:null,turn:null});
+ console.log('Nonce lookup and finalized fee evidence boundaries passed.');
+})().catch(error=>{console.error(error);process.exitCode=1;});

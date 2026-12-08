@@ -8,10 +8,6 @@ import miner_runtime as runtime
 
 
 class TestMinerControls(unittest.TestCase):
-    def setUp(self):
-        from test_support import root_owned_fixtures
-        root_owned_fixtures(self)
-
     def test_control_read_retries_transient_failure_without_weakening_guards(self):
         evidence={'genesis':runtime.GENESIS,'obligations':0}
         with patch.object(runtime,'chain_read',side_effect=[None,evidence]) as read,patch.object(runtime.time,'sleep') as sleep:
@@ -65,7 +61,7 @@ class TestMinerControls(unittest.TestCase):
     def test_stop_releases_memory_only_after_confirmed_container_stop(self):
         from types import SimpleNamespace
         for chain,exitcode,expected_release in [(None,0,False),({'obligations':1},0,False),({'obligations':0,'activeReservations':0,'forwardChannels':0},1,False),({'obligations':0,'activeReservations':0,'forwardChannels':0},0,True)]:
-            with self.subTest(chain=chain,exitcode=exitcode), tempfile.TemporaryDirectory() as directory, patch.object(runtime,'ROOT',Path(directory)), patch.object(runtime,'configuration',return_value={}), patch.object(runtime,'chain_read',return_value=chain), patch.object(runtime,'command',return_value=SimpleNamespace(returncode=exitcode,stdout='{"Service":"worker","State":"exited"}\n')) as command, patch.object(runtime,'release_idle_memory',return_value=True) as release:
+            with self.subTest(chain=chain,exitcode=exitcode), tempfile.TemporaryDirectory() as directory, patch.object(runtime,'ROOT',Path(directory)), patch.object(runtime,'configuration',return_value={}), patch('stop_guard.prepare',side_effect=RuntimeError('Stop blocked') if not chain or chain.get('obligations') else None), patch.object(runtime,'command',return_value=SimpleNamespace(returncode=exitcode,stdout='{"Service":"worker","State":"exited"}\n')) as command, patch.object(runtime,'release_idle_memory',return_value=True) as release:
                 release.side_effect=lambda: self.assertTrue(command.called) or True
                 runtime.LOCK.acquire();runtime.execute('stop')
                 self.assertEqual(release.call_count,int(expected_release))
@@ -75,7 +71,7 @@ class TestMinerControls(unittest.TestCase):
     @unittest.skipIf(os.name=='nt','Linux agent file lock')
     def test_failed_memory_release_preserves_confirmed_stop_with_visible_notice(self):
         from types import SimpleNamespace
-        with tempfile.TemporaryDirectory() as directory, patch.object(runtime,'ROOT',Path(directory)), patch.object(runtime,'configuration',return_value={}), patch.object(runtime,'chain_read',return_value={'obligations':0,'activeReservations':0,'forwardChannels':0}), patch.object(runtime,'command',return_value=SimpleNamespace(returncode=0,stdout='')), patch.object(runtime,'release_idle_memory',return_value=False):
+        with tempfile.TemporaryDirectory() as directory, patch.object(runtime,'ROOT',Path(directory)), patch.object(runtime,'configuration',return_value={}), patch('stop_guard.prepare'), patch.object(runtime,'command',return_value=SimpleNamespace(returncode=0,stdout='')), patch.object(runtime,'release_idle_memory',return_value=False):
             runtime.LOCK.acquire();runtime.execute('stop')
             self.assertTrue(runtime.OPERATION['ok'])
             self.assertIn('memory release unconfirmed',runtime.OPERATION['phase'])
@@ -132,7 +128,7 @@ class TestMinerControls(unittest.TestCase):
 
     @unittest.skipIf(os.name == 'nt', 'Linux agent file lock')
     def test_unknown_channels_prevent_stop(self):
-        with tempfile.TemporaryDirectory() as directory, patch.object(runtime, 'ROOT', Path(directory)), patch.object(runtime, 'configuration', return_value={}), patch.object(runtime, 'chain_read', return_value=None), patch.object(runtime, 'command') as command:
+        with tempfile.TemporaryDirectory() as directory, patch.object(runtime, 'ROOT', Path(directory)), patch.object(runtime, 'configuration', return_value={}), patch('stop_guard.prepare',side_effect=RuntimeError('Stop blocked')), patch.object(runtime, 'command') as command:
             runtime.LOCK.acquire()
             runtime.execute('stop')
             command.assert_not_called()

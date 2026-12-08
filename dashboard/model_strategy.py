@@ -8,7 +8,7 @@ DEFAULT={'enabled':False,'minimum_improvement_pct':25,'stable_checks':3,'cooldow
 
 def config():
     saved=runtime.read_json('model-strategy.json',{})
-    return {**DEFAULT,'enabled':saved.get('enabled') is True}
+    return {**DEFAULT,'enabled':saved.get('enabled') is True,'controller':saved.get('controller','market')}
 
 
 def set_enabled(enabled):
@@ -18,7 +18,7 @@ def set_enabled(enabled):
     value=config();value['enabled']=bool(enabled)
     runtime.persist('model-strategy.json',value)
     runtime.persist('model-strategy-state.json',{'state':'waiting' if enabled else 'off','candidate':None,'streak':0,
-        'checked_at':runtime.utc(),'detail':'Automation is waiting for fresh measurements.' if enabled else 'Automatic model switching is disabled.'})
+        'checked_at':runtime.utc(),'detail':'Automatic selection awaits fresh measurements.' if enabled else 'Automatic model switching is off.'})
     if enabled:
         import model_market
         evaluate(model_market.public_snapshot())
@@ -28,13 +28,15 @@ def assess(market,settings=None,previous=None,now=None):
     settings=settings or config();previous=previous or {};now=time.time() if now is None else now
     result={'state':'waiting','detail':'No reliable alternative yet.','candidate':None,'streak':0,
             'checked_at':runtime.utc(),'scores':{},'enabled':bool(settings['enabled'])}
-    if not settings['enabled']:return {**result,'state':'off','detail':'Automatic model switching is disabled.'}
+    if not settings['enabled']:return {**result,'state':'off','detail':'Automatic model switching is off.'}
+    if settings.get('controller')=='economics':
+        return {**result,'state':'scheduled','detail':'Automatic model switching is disabled.'}
     import model_recovery
     if model_recovery.pending():
         return {**result,'state':'recovering','detail':'GPU qualification or model recovery is running. Switching remains blocked until fallback is verified again.'}
     age=now-market.get('checked_epoch',0)
     if market.get('genesis')!=runtime.GENESIS or not -30<=age<=900:
-        return {**result,'detail':'Fresh market data bound to the Testnet identity is unavailable.'}
+        return {**result,'detail':'Fresh testnet market data is unavailable.'}
     if not market.get('complete_24h'):
         return {**result,'detail':'The 24-hour settlement window is incomplete; automatic switching is blocked.'}
     if not market.get('gateway_healthy'):
@@ -68,7 +70,7 @@ def assess(market,settings=None,previous=None,now=None):
     if previous.get('market_checked')!=market.get('checked_epoch'):streak+=1
     result.update(candidate=best,streak=streak,market_checked=market['checked_epoch'])
     if streak<settings['stable_checks']:
-        return {**result,'state':'confirming','detail':f'Fee advantage across {streak}/{settings["stable_checks"]} separate observations confirmed.'}
+        return {**result,'state':'confirming','detail':f'Earnings advantage confirmed in {streak}/{settings["stable_checks"]} independent checks.'}
     return {**result,'state':'eligible','detail':'Stable fee advantage confirmed. Checking safe switching conditions.'}
 
 
@@ -83,4 +85,6 @@ def public_snapshot():
     return {'config':config(),'status':runtime.read_json('model-strategy-state.json',{}),
             'fallback':model_recovery.public_snapshot(),
             'last_switch':runtime.read_json('model-last-switch.json',{}),
-            'method':'Test-FLOP fee/hour scenario: finalized median fee per Gₙ, capped at registry rate, estimated equal market share and accepted host capacity. No guaranteed earnings; excludes block rewards and electricity costs. Test-FLOP has no monetary value.'}
+            'method':('Compares finalized own GN and fees per measured worker hour and GPU Wh per GN. The six-hour review requires at least a 25% gain with the other measures preserved. No fiat profit estimate.'
+                if config().get('controller')=='economics' else
+                'Estimates Test-FLOP in fees per hour from finalized median fees per GN, the registry cap, estimated routing and accepted host capacity. Block rewards and electricity costs are excluded.')}

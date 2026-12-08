@@ -44,7 +44,7 @@ def container_roles(rows):
   labels=dict(x.split('=',1) for x in r.get('Labels','').split(',') if '=' in x)
   if labels.get('com.docker.compose.project')=='flop-testnet-01':continue
   if labels.get('flop.control')=='testnet-reader' and labels.get('flop.genesis')==GENESIS:readers.append(r['ID'])
-  else:other.append(r.get('Names','unknown'))
+  else:other.append(r.get('Names','unbekannt'))
  return other,readers
 def container_inventory():return container_roles([json.loads(x) for x in docker('ps','--format','{{json .}}',timeout=10).splitlines() if x.strip()])
 def wsl(*args,timeout=90):
@@ -54,7 +54,7 @@ def wsl(*args,timeout=90):
 def wsl_action(action):
  if action not in ('start','stop'):raise ValueError('Unknown Testnet action')
  ensure_rpc()
- p=wsl('python3','-u','/opt/flop-control/windows-command.py',action,timeout=600);rows=[]
+ p=wsl('python3','-u','/opt/flop-control/windows-command.py',action,timeout=2520 if action=='stop' else 600);rows=[]
  for line in p.stdout.splitlines():
   try:rows.append(json.loads(line))
   except ValueError:pass
@@ -185,9 +185,9 @@ def execute(action):
   update(runtime_state='failed',running=False,ok=False,full_stop_verified=False,phase=message)
  finally:ACTION_LOCK.release()
 def submit(action):
- if action not in ('start','stop'):return {'ok':False,'error':'Unknown testnet action'},400
+ if action not in ('start','stop'):return {'ok':False,'error':'Unbekannte Testnet-Aktion'},400
  if not ACTION_LOCK.acquire(blocking=False):return {'ok':False,'error':'An operating action is already running'},409
- update(running=True,action=action,ok=None,phase='Action accepted')
+ update(running=True,action=action,ok=None,phase='Aktion angenommen')
  threading.Thread(target=execute,args=(action,),daemon=True).start()
  return {'ok':True,'operation':snapshot()},202
 def tunnel_loop():
@@ -228,10 +228,26 @@ class Handler(BaseHTTPRequestHandler):
    if not isinstance(body,dict):raise ValueError()
   except (ValueError,TypeError):return self.reply({'error':'Invalid request'},400)
   data,code=submit(body.get('action'));self.reply(data,code)
+def restore_live_state():
+ try:
+  prior=json.loads((ROOT/'controller-state.json').read_text(encoding='utf-8-sig'))
+  age=(dt.datetime.now(dt.timezone.utc)-dt.datetime.fromisoformat(prior['updated_at'])).total_seconds()
+  if (prior.get('network')!='testnet' or prior.get('genesis')!=GENESIS or not -5<=age<=45 or
+      prior.get('runtime_state') not in ('running','unknown') or prior.get('running') is not False or not engine_running()):
+   return
+  states=docker('inspect','--format','{{.State.Running}}','flop-testnet-01-worker-1','flop-testnet-01-backend-1',timeout=6)
+  if states.split()==['true','true']:
+   update(runtime_state='running',running=False,ok=True,full_stop_verified=False,
+          phase='Miner services are running. Stop control is available.')
+ except (OSError,RuntimeError,ValueError,TypeError,KeyError,subprocess.TimeoutExpired):
+  return
+
 def main():
  global ROOT
- parser=argparse.ArgumentParser();parser.add_argument('--config',required=True);p=Path(parser.parse_args().config);ROOT=p.parent;CONFIG.update(json.loads(p.read_text(encoding='utf-8')))
+ parser=argparse.ArgumentParser();parser.add_argument('--config',required=True);parser.add_argument('--restore-live-state',action='store_true')
+ args=parser.parse_args();p=Path(args.config);ROOT=p.parent;CONFIG.update(json.loads(p.read_text(encoding='utf-8')))
  # No WSL/Docker/GPU start on login; bind first so duplicate autostarts fail safely.
  server=ThreadingHTTPServer(('127.0.0.1',8768),Handler)
+ if args.restore_live_state:restore_live_state()
  threading.Thread(target=tunnel_loop,daemon=True).start();threading.Thread(target=status_loop,daemon=True).start();server.serve_forever()
 if __name__=='__main__':main()

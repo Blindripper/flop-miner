@@ -6,6 +6,8 @@ Keep signer files, miner environments, session seeds, audit keys, keystore passw
 
 Original signer-fence files, their archived signed-attempt bytes, encrypted audit evidence and `signer-recovery.json` are private runtime state. The public recovery module and tests contain only protocol constants and synthetic selectors. The proof reader receives public transaction selectors and has no signer/key mounts. See [Signer-fence reconciliation](docs/SIGNER-RECOVERY.md) for the release boundary.
 
+The backend holds bounded, redacted request and response previews in memory for up to 24 hours. Treat this content as private even after redaction. The endpoints require the same authenticated private access as the operator dashboard. Restarting the backend clears its content cache. Screenshots for publication should be taken using the offline preview.
+
 The public history contains only the reviewed publication snapshots; private local Git history is never imported. Deployment-specific hosts, operator identities, historical archives, captured API responses, screenshots of live operation and runtime files are excluded. Included screenshots come from the synthetic preview. `.gitignore` provides an additional guard but cannot replace review of future commits.
 
 Updates are assembled from an explicit source-file allowlist in an isolated directory, checked for installation-specific references, and scanned with Gitleaks before upload. Configuration samples contain placeholders and file paths, never token values or private keys. Public model hashes, image digests and the Testnet genesis are protocol identifiers, not credentials.

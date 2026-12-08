@@ -41,6 +41,19 @@ class TestStatistics(unittest.TestCase):
                 self.assertEqual(turn[2],'turn')
                 self.assertEqual(turn[3]['toploc'],suffix==' toploc=yes')
 
+    def test_turn_failure_retains_only_exact_session_evidence(self):
+        prefix = '2026-11-26T19:00:00Z [session] turn-failed '
+        channel = '0x' + 'ab' * 32
+        failure = {'channelId': channel, 'turnIndex': 0, 'reason': 'client_disconnect',
+                   'requestId': 'private request', 'prompt': 'private prompt'}
+        event = store.parse_event(prefix + json.dumps(failure), 'worker')
+        self.assertEqual(event[2:], ('turn_failed', {'channel': channel, 'turn': 0, 'reason': 'client_disconnect'}))
+        for invalid in ({'channelId': channel[:14]}, {'turnIndex': True}, {'turnIndex': 2**32}):
+            self.assertIsNone(store.parse_event(prefix + json.dumps({**failure, **invalid}), 'worker'))
+        self.assertIsNone(store.parse_event(prefix + '{malformed', 'worker'))
+        event = store.parse_event(prefix + json.dumps({**failure, 'reason': 'private failure'}), 'worker')
+        self.assertEqual(event[3]['reason'], 'turn_failed')
+
     def test_foreign_network_database_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(store.threading.Thread,'start'):
             path=Path(directory)/'testnet.sqlite3'

@@ -10,10 +10,6 @@ import model_switch
 
 
 class TestModelRecovery(unittest.TestCase):
-    def setUp(self):
-        from test_support import root_owned_fixtures
-        root_owned_fixtures(self)
-
     def snapshot(self,root):
         original='MODEL_HASH=old\nSESSION_AUTH_TOKEN=preserved-secret\nFLOP_RPC=wss://testnet.flop.network\n'
         p=root/'model-good-1.env';p.write_text(original,encoding='utf-8');p.chmod(0o600)

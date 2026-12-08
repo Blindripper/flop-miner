@@ -30,7 +30,7 @@ for(const mutate of [f=>f.tx.nonce=codec(67),f=>f.tx.signer=codec('other'),f=>f.
 }
 {
  const {api,tx}=fixture();tx.hash=codec(hex(9));assert.equal(await inspectCandidate(api,selector,105n,hex(5)),null);
- const result=await inspect(api,selector);assert.equal(result.outcome,'not_found');
+ const result=await inspect(api,selector);assert.equal(result.outcome,'not_found');assert.equal(result.scanComplete,true);
 }
 {
  const {api}=fixture();api.rpc.chain.getHeader=async h=>({number:codec(h?150:152)});

@@ -3,6 +3,7 @@ import concurrent.futures
 from decimal import Decimal
 import json
 import statistics
+import subprocess
 import time
 import urllib.request
 import miner_runtime as runtime
@@ -12,6 +13,18 @@ from market_cache import MarketCache
 INTERVAL=300
 MANIFEST='https://flop.network/releases.json'
 GATEWAY='https://gateway.testnet.flop.network'
+UNIT=10**18
+PAYOUT_STEP=UNIT//10
+PAYOUT_CAP=100*UNIT
+# Candidate comparison assumes the current Testnet miner share of 85%.
+DISCOUNT_LOW=935*UNIT//100
+DISCOUNT_HIGH=102*UNIT//10
+
+
+class MarketReadError(RuntimeError):
+    def __init__(self, returncode):
+        self.reason={75:'rpc_not_current',124:'reader_timeout'}.get(returncode,'reader_failed')
+        super().__init__(self.reason)
 
 
 def fetch(url):
@@ -29,10 +42,12 @@ def amount(raw):
     return str(whole)+('.'+tail if tail else '')
 
 
-def aggregate(records,models,now=None):
+def aggregate(records,models,now=None,own=None):
     now=now if now is not None else time.time()
     result={m['hash']:{'1h':{'settlements':0,'gn':'0','paid_raw':'0'},'24h':{'settlements':0,'gn':'0','paid_raw':'0'},
-                        'buyers':set(),'sellers':set(),'prices':[]} for m in models}
+                        'buyers':set(),'sellers':set(),'prices':[],
+                        'peer_payouts':[],'recent_miners':set(),'discount_buyers':set(),'own_1h':0,
+                        'own_24h':0,'recent_discount':0} for m in models}
     seen=set()
     for row in records:
         key=row.get('id');model=row.get('model')
@@ -46,6 +61,17 @@ def aggregate(records,models,now=None):
         item=result[model]
         item['buyers'].add(row['agent']);item['sellers'].add(row['miner'])
         item['prices'].append(Decimal(paid)/Decimal(gn))
+        if row['miner']==own:
+            item['own_24h']+=1
+        if stamp>=now-3600:
+            if row['miner']==own:
+                item['own_1h']+=1
+            else:
+                item['peer_payouts'].append(paid)
+                item['recent_miners'].add(row['miner'])
+                if DISCOUNT_LOW<=paid<DISCOUNT_HIGH:
+                    item['recent_discount']+=1
+                    item['discount_buyers'].add(row['agent'])
         for period,seconds in [('1h',3600),('24h',86400)]:
             if stamp<now-seconds:continue
             bucket=item[period];bucket['settlements']+=1
@@ -54,6 +80,16 @@ def aggregate(records,models,now=None):
         item['buyers']=len(item['buyers']);item['sellers']=len(item['sellers'])
         prices=item.pop('prices')
         item['median_price_raw']=str(statistics.median(prices)) if prices else None
+        paid=sorted(item.pop('peer_payouts'))
+        histogram={}
+        for value in paid:
+            lower=min(PAYOUT_CAP,value//PAYOUT_STEP*PAYOUT_STEP)
+            histogram[lower]=histogram.get(lower,0)+1
+        item['competition_1h']={'settlements':len(paid),'miners':len(item.pop('recent_miners')),
+            'discount_settlements':item.pop('recent_discount'),'discount_buyers':len(item.pop('discount_buyers')),
+            'p50_raw':str((paid[(len(paid)-1)//2]+paid[len(paid)//2])//2) if paid else None,
+            'p90_raw':str(paid[(9*len(paid)+9)//10-1]) if paid else None,
+            'histogram':[[str(lower),count] for lower,count in histogram.items()]}
         for period in ['1h','24h']:item[period]['paid_flop']=amount(item[period]['paid_raw'])
     return result
 
@@ -69,7 +105,8 @@ def build(chain,manifest,catalog,health,previous=None,complete=False,gpu=None,no
     now=time.time() if now is None else now
     if abs(now-float(chain['chain_time']))>180:raise ValueError('Stale finalized head')
     previous=previous or {};discovered=previous.get('discovered',{}).copy();had_baseline=bool(discovered)
-    volumes=aggregate(chain.get('records',[]),chain['models'],now)
+    address=runtime.read_json('public-account.json',{}).get('address')
+    volumes=aggregate(chain.get('records',[]),chain['models'],now,address)
     identity=health.get('network',{})
     gateway_ok=(health.get('status')=='ok' and identity.get('network')=='testnet'
                 and identity.get('expected_genesis_hash')==runtime.GENESIS and identity.get('observed_genesis_hash')==runtime.GENESIS
@@ -82,8 +119,9 @@ def build(chain,manifest,catalog,health,previous=None,complete=False,gpu=None,no
         first=old.get('first_seen',now)
         new_discovery=old.get('new_discovery',not old and had_baseline)
         discovered[h]={'first_seen':first,'last_seen':now,'name':model['name'],'new_discovery':new_discovery}
-        policies=manifest.get('models',{}).get(h,{}).get('decode_policies',{})
-        published=[p for p in model.get('policies',[]) if p in policies]
+        policies=model.get('policies') or []
+        manifest_policies=manifest.get('models',{}).get(h,{}).get('decode_policies',{})
+        published=[p for p in policies if p in manifest_policies]
         q=qualified.get(h,{})
         supported=(q.get('preflight',{}).get('passed') is True and q.get('model_hash')==h
             and q.get('preflight',{}).get('model_hash')==h
@@ -99,7 +137,7 @@ def build(chain,manifest,catalog,health,previous=None,complete=False,gpu=None,no
         else:support='unqualified';reason='Full profile and GPU run still need verification'
         offered=catalog_by_hash.get(h,{}).get('x-flop',{})
         providers={r.get('miner_address') for r in offered.get('price_sources',[]) if isinstance(r,dict) and r.get('miner_address')}
-        models.append({**model,'demand':volumes[h],'first_seen':first,'last_seen':now,
+        models.append({**model,'policies':policies,'demand':volumes[h],'first_seen':first,'last_seen':now,
             'new':bool(new_discovery and now-first<86400),'active':h==active,'policy_published':bool(published),
             'gpu_support':support,'gpu_reason':reason,'min_vram_mib':floor_mib,
             'gateway_listed':h in catalog_by_hash,'providers':len(providers) if gateway_ok else None})
@@ -141,9 +179,19 @@ def collect_batch(values,cache,manifest,catalog,health,errors):
         '-v',str(runtime.ROOT/'market-chain-records.mjs')+':/app/market-chain-records.mjs:ro',
         '-v',str(runtime.ROOT/'model-market-input.json')+':/market-input.json:ro','--entrypoint','node',values['FLOP_CLI'],'/app/market-read.mjs',address]
     result=runtime.command(args,timeout=120)
-    if result.returncode:raise RuntimeError('Finalized model market read failed')
-    chain=json.loads(result.stdout)
-    cached=cache.accept(chain,time.time())
+    output=result.stdout.splitlines()
+    read_error=MarketReadError(result.returncode) if result.returncode else None
+    if read_error and not output:
+        raise read_error
+    if not read_error and len(output)!=2:
+        raise ValueError('Invalid model market reader output')
+    chain=json.loads(output[0])
+    now=time.time()
+    if read_error:
+        cached=cache.snapshot(chain['block'],now)
+    else:
+        chain.update(json.loads(output[1]))
+        cached=cache.accept(chain,now)
     chain['records']=cached['records']
     previous=runtime.read_json('model-market.json',{})
     gpu_cached=runtime.read_json('admission-control.json',{}).get('enabled') is False
@@ -155,13 +203,42 @@ def collect_batch(values,cache,manifest,catalog,health,errors):
         measured=runtime.command(['/usr/lib/wsl/lib/nvidia-smi','--query-gpu=name,memory.total','--format=csv,noheader,nounits'],timeout=5)
         name,mem=measured.stdout.strip().splitlines()[0].rsplit(',',1)
         gpu={'name':name.strip(),'memory_mib':int(float(mem.strip()))}
-    data=build(chain,manifest,catalog,health,previous,cached['complete'],gpu)
+    data=build(chain,manifest,catalog,health,previous,cached['complete'] and not read_error,gpu)
     data['gpu_identity_cached']=gpu_cached
     data['coverage']=cached['coverage']
     data['source_errors']=errors
+    if read_error:
+        data['market_error']=read_error.reason
     runtime.persist('model-market.json',data)
-    runtime.persist('model-discovery-health.json',{'checked_at':runtime.utc(),'ok':True,'source_errors':errors})
+    status={'checked_at':runtime.utc(),'ok':True,'source_errors':errors}
+    if read_error:
+        status['market_error']=read_error.reason
+    runtime.persist('model-discovery-health.json',status)
     return data
+
+
+def publish_worker_market(data):
+    """Relay only finalized price aggregates for the active model to the fee guard."""
+    if not data['complete_24h'] or not runtime.read_json('admission-control.json',{}).get('enabled'):
+        return
+    active=next((m for m in data['models'] if m['active']),None)
+    if not active:
+        return
+    sample=active['demand']['competition_1h']
+    payload={'genesis':data['genesis'],'model':active['hash'],'block':data['block'],'hash':data['block_hash'],
+             'chain_time':data['chain_time'],'share_ppt':850,
+             **{k:sample[k] for k in ('settlements','discount_settlements','discount_buyers')}}
+    js="""import fs from 'node:fs';
+let body='';for await(const chunk of process.stdin)body+=chunk;
+JSON.parse(body);
+const target='/data/audit-evidence/fee-policy-market.json';
+fs.writeFileSync(target+'.new',body,{mode:0o600});fs.renameSync(target+'.new',target);"""
+    try:
+        result=runtime.command(['docker','exec','-i','flop-testnet-01-worker-1','node','--input-type=module','-e',js],
+                               timeout=8,input_text=json.dumps(payload))
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode==0
 
 
 def public_snapshot():

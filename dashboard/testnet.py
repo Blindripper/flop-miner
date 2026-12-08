@@ -21,14 +21,14 @@ EXPLORER_LOCK = threading.Lock()
 WATCHDOG_STATUS = Path('/var/lib/flop-rpc-watchdog/public-status.json')
 PROFILE = {
     'network': 'testnet', 'genesis': GENESIS,
-    'rpc': RPC, 'rpc_label': 'Private Testnet RPC',
+    'rpc': RPC, 'rpc_label': 'Eigener privater Testnet-RPC',
     'explorer': 'https://testnet.flopscan.io/',
     'operators': 'https://docs.flop.network/operators?network=testnet',
     'miner_guide': 'https://docs.flop.network/docs/run-miner#mine-on-testnet',
     'announcement': 'https://flop.finance/testnet/',
     'releases': 'https://github.com/flop-labs/network/releases',
     'reviewed_at': '2026-11-30',
-    'phase': 'Voucher campaign from block 448,897',
+    'phase': 'Voucher-Kampagne ab Block 448.897',
     'miner_release_verified': True,
     'blocker': 'This console targets the reviewed Qwen3-1.7B testnet profile. Verify the installed package locally. Sponsorship, registration and calibration are checked separately for each host.',
 }

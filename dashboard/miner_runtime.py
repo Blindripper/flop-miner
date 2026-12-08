@@ -21,7 +21,9 @@ MODEL = '0x263622e42364eb7f21c7442027822c67cb37bb424232eff0803a0e9394e7d087'
 POLICY = '0x863c99fbfccf08487842655a10f1994e3c5f1f6f70f0fc9370285d7f912d8d9f'
 LOCK = threading.Lock()
 CHAIN = {'checked': 0, 'data': None}
-MEMBERSHIP = {'checked': 0, 'data': None}
+MEMBERSHIP_LOCK = threading.Lock()
+MEMBERSHIP_TTL = 60
+MEMBERSHIP_RETRY = 15
 BACKEND = {'checked': 0, 'data': None}
 OPERATION = {'running': False, 'phase': 'Ready', 'ok': None}
 
@@ -63,10 +65,13 @@ def command(args, timeout=30, input_text=None):
 
 
 def compose(*args):
+    import model_offload
     return ['docker', 'compose', '--env-file', str(ROOT / 'miner.env'),
             '-f', str(ROOT / 'docker-compose.miner.yml'),
             '-f', str(ROOT / 'docker-compose.backend.yml'),
-            *(['-f', str(ROOT / 'docker-compose.activity.yml')] if (ROOT / 'docker-compose.activity.yml').exists() else []), *args]
+            *(['-f', str(ROOT / 'docker-compose.activity.yml')] if (ROOT / 'docker-compose.activity.yml').exists() else []),
+            *(['-f', str(ROOT / 'docker-compose.fee-guard.yml')] if (ROOT / 'docker-compose.fee-guard.yml').exists() else []),
+            *model_offload.compose_files(env() if (ROOT / 'miner.env').is_file() else {}), *args]
 
 
 def configuration():
@@ -128,35 +133,55 @@ def chain_read(force=False):
     return data
 
 
+def membership_matches(data, address, model):
+    return (isinstance(data, dict) and data.get('genesis') == GENESIS
+            and data.get('address') == address and data.get('modelHash') == model
+            and data.get('channel_scan_complete') is False
+            and all(data.get(key) is None for key in ('channels','obligations','activeReservations','forwardChannels')))
+
+
 def membership_read(force=False):
-    """Small finalized status read; never supplies channel-clearance evidence."""
-    global MEMBERSHIP
+    """Share finalized observations across services. Control actions query the RPC directly."""
     try:
-        values = configuration()
-        address = read_json('public-account.json', {})['address']
-        identity = (address, values['MODEL_HASH'])
-        ttl = 15 if MEMBERSHIP['data'] else 3
-        if not force and MEMBERSHIP.get('identity') == identity and time.monotonic() - MEMBERSHIP['checked'] < ttl:
-            return MEMBERSHIP['data']
-        result = command(['docker', 'run', '--rm', '--network', 'host',
-                          '--label', 'flop.control=testnet-reader', '--label', 'flop.genesis='+GENESIS,
-                          '-e', 'FLOP_READ_RPC='+rpc_config.DOCKER_HTTP_RPC,
-                          '-v', str(ROOT / 'rpc-readiness.mjs') + ':/app/rpc-readiness.mjs:ro',
-                          '-v', str(ROOT / 'membership-read.mjs') + ':/app/membership-read.mjs:ro',
-                          '--entrypoint', 'node', values['FLOP_CLI'], '/app/membership-read.mjs', address, values['MODEL_HASH']], 20)
-        data = json.loads(result.stdout) if result.returncode == 0 else None
-        if (not isinstance(data, dict) or data.get('genesis') != GENESIS or data.get('address') != address
-                or data.get('modelHash') != values['MODEL_HASH'] or data.get('channel_scan_complete') is not False
-                or any(data.get(k) is not None for k in ('channels','obligations','activeReservations','forwardChannels'))):
-            data = None
-        if data:
-            data['checked_at'] = utc()
-            persist('membership-status.json', data)
-    except (OSError, ValueError, KeyError, RuntimeError, subprocess.TimeoutExpired):
-        data = None
-        identity = None
-    MEMBERSHIP = {'checked': time.monotonic(), 'data': data, 'identity': identity}
-    return data
+        with MEMBERSHIP_LOCK, (ROOT / 'membership-read.lock').open('a') as lock:
+            if fcntl is not None:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            values = configuration()
+            address = read_json('public-account.json', {})['address']
+            model = values['MODEL_HASH']
+            identity = [GENESIS, address, model]
+            if not force:
+                cache = read_json('membership-read-cache.json', {})
+                if isinstance(cache, dict) and cache.get('identity') == identity:
+                    now = time.time()
+                    checked = cache.get('checked')
+                    age = now-checked if type(checked) in (int,float) else -1
+                    data = cache.get('data')
+                    if data is None and 0 <= age < MEMBERSHIP_RETRY:
+                        return None
+                    if 0 <= age < MEMBERSHIP_TTL and membership_matches(data, address, model):
+                        chain_time = data.get('chain_time')
+                        if type(chain_time) is int and -15 <= now-chain_time/1000 <= 90:
+                            return data
+            try:
+                result = command(['docker', 'run', '--rm', '--network', 'host',
+                                  '--label', 'flop.control=testnet-reader', '--label', 'flop.genesis='+GENESIS,
+                                  '-e', 'FLOP_READ_RPC='+rpc_config.DOCKER_HTTP_RPC,
+                                  '-v', str(ROOT / 'rpc-readiness.mjs') + ':/app/rpc-readiness.mjs:ro',
+                                  '-v', str(ROOT / 'membership-read.mjs') + ':/app/membership-read.mjs:ro',
+                                  '--entrypoint', 'node', values['FLOP_CLI'], '/app/membership-read.mjs', address, model], 20)
+                data = json.loads(result.stdout) if result.returncode == 0 else None
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                data = None
+            if not membership_matches(data, address, model):
+                data = None
+            if data is not None:
+                data['checked_at'] = utc()
+                persist('membership-status.json', data)
+            persist('membership-read-cache.json', {'identity':identity,'checked':time.time(),'data':data})
+            return data
+    except (OSError, ValueError, KeyError, RuntimeError):
+        return None
 
 
 def control_chain_read(membership=False):
@@ -171,10 +196,12 @@ def control_chain_read(membership=False):
 
 
 def backend_read():
+    import model_offload
     global BACKEND
     try:values=configuration()
     except (OSError,RuntimeError):return {'available':False}
-    identity=(values['MODEL_HASH'],values['DECODE_POLICY_HASH'],values['MAX_MODEL_LEN'])
+    identity=(values['MODEL_HASH'],values['DECODE_POLICY_HASH'],values['MAX_MODEL_LEN'],
+              values.get('CPU_OFFLOAD_GB',''),values.get('CPU_OFFLOAD_SERVICE_SHA256',''))
     if time.monotonic() - BACKEND['checked'] < 30 and BACKEND.get('identity')==identity:
         return BACKEND['data']
     script = "import os,json,urllib.request; r=urllib.request.Request('http://127.0.0.1:8000/health',headers={'Authorization':'Bearer '+os.environ['INFERENCE_API_KEY']});print(json.dumps(json.load(urllib.request.urlopen(r,timeout=3))))"
@@ -183,12 +210,14 @@ def backend_read():
         raw = json.loads(result.stdout) if result.returncode == 0 else {}
         # Backend health is public evidence; only the fields used by this console leave the host.
         data = {k: raw.get(k) for k in ['status', 'model', 'model_hash', 'model_identity',
-                'decode_policy_hash', 'max_model_len', 'version', 'serving_profile'] if k in raw}
+                'decode_policy_hash', 'max_model_len', 'version', 'serving_profile',
+                'cpu_offload_gb','offload_service_sha256','weight_offloading_disable_uva'] if k in raw}
         data['available'] = bool(raw.get('ok') is True and raw.get('model_hash', '').removeprefix('0x') == values['MODEL_HASH'].removeprefix('0x')
                                  and raw.get('decode_policy_hash','').removeprefix('0x')==values['DECODE_POLICY_HASH'].removeprefix('0x')
                                  and raw.get('model_identity')=='measured'
                                  and raw.get('precision')==(values.get('TOPLOC_PRECISION') or 'bf16')
-                                 and (raw.get('serving_profile') or {}).get('max_model_len')==int(values['MAX_MODEL_LEN']))
+                                 and (raw.get('serving_profile') or {}).get('max_model_len')==int(values['MAX_MODEL_LEN'])
+                                 and model_offload.health_matches(raw,values))
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
         data = {'available': False}
     BACKEND = {'checked': time.monotonic(), 'identity':identity, 'data': data}
@@ -240,20 +269,36 @@ def observe(curl_json):
     response = curl_json('http://127.0.0.1:8645/session/info', token=values['SESSION_AUTH_TOKEN'], timeout=4) if running else {}
     info = response.get('data', {}) if response.get('ok') else {}
     identity = info.get('modelIdentity') or {}
+    calibration = info.get('calibration') or {}
+    calibration_reason = str(calibration.get('reason') or '')
+    calibration_recovering = calibration_reason.startswith((
+        'calibration renewal required after downtime', 'calibration recovery requested at finalized block',
+        'waiting for finalized calibration recovery request'))
     identity_ok = (info.get('minerAddress') == account.get('address')
                    and info.get('modelHash') == values['MODEL_HASH'] and identity.get('measuredRoot') == values['MODEL_HASH']
                    and identity.get('decodePolicyHash') == values['DECODE_POLICY_HASH'])
     signer_fenced = None
+    fee_policy = {}
     if running and identity_ok:
         fence_response = curl_json('http://127.0.0.1:8645/internal/signer-fence',
                                    token=values['SESSION_AUTH_TOKEN'], timeout=4)
         fence = fence_response.get('data') or {}
         if fence_response.get('ok') and type(fence.get('fenced')) is bool:
             signer_fenced = fence['fenced']
-        if 'signer is fenced' in str((info.get('calibration') or {}).get('reason', '')):
+        if 'signer is fenced' in calibration_reason:
             signer_fenced = True
+        try:
+            result = command(['docker', 'exec', 'flop-testnet-01-worker-1', 'node', '-e',
+                "process.stdout.write(require('fs').readFileSync('/data/audit-evidence/fee-policy-status.json','utf8'))"], 4)
+            policy = json.loads(result.stdout) if result.returncode == 0 else {}
+            if (policy.get('schema') == 'flop.fee-policy.v1' and policy.get('genesis') == GENESIS
+                    and policy.get('address') == account.get('address') and policy.get('model') == values['MODEL_HASH']):
+                fee_policy = policy
+                fee_policy['fresh'] = 0 <= time.time()*1000-policy.get('checked_at_ms', 0) <= 90000
+        except (OSError, ValueError, TypeError, subprocess.TimeoutExpired):
+            pass
     registered = bool(chain['miner']) if chain else None
-    session_ready = bool(identity_ok and info.get('is_ready') is True and registered and signer_fenced is not True)
+    session_ready = bool(identity_ok and info.get('is_ready') is True and registered and signer_fenced is False)
     model = ((chain or {}).get('models') or {}).get('models') or {}
     preflight = read_json('backend-preflight.json', {})
     last_sponsor = read_json('sponsor-result.json', {})
@@ -268,10 +313,13 @@ def observe(curl_json):
             chain_public['channels'] = []
         chain_public['channel_scan_complete'] = False
     return {'installed': True, 'address': account.get('address'), 'registered': registered,
-            'calibrated': bool(identity_ok and (info.get('calibration') or {}).get('ready') is True and registered) if info and registered is not None else None,
+            'calibrated': bool(identity_ok and calibration.get('ready') is True and registered) if info and registered is not None else None,
+            'calibration_recovering': bool(identity_ok and calibration_recovering),
             'session_ready': session_ready, 'identity_verified': bool(identity_ok), 'worker_running': running,
             'signer_fenced': signer_fenced,
-            'session_blocker': 'signer_fenced' if signer_fenced is True else None,
+            'session_blocker': 'signer_fenced' if signer_fenced is True else 'fee_policy' if fee_policy and fee_policy.get('accepting') is not True else None,
+            'fee_policy': fee_policy,
+            'stop_check': read_json('stop-check.json',{}),
             'signer_recovery': read_json('signer-recovery.json', {}),
             'backend_running': backend_running,
             'backend': backend_read(), 'preflight': preflight, 'model_name': values['MODEL_NAME'],
@@ -340,7 +388,7 @@ def execute(action):
         if action=='model-auto-off':
             import model_strategy
             model_strategy.set_enabled(False)
-            phase('Model automation disabled.',ok=True)
+            phase('Automatic model selection disabled.',ok=True)
             return
         if action!='stop':
             import model_recovery
@@ -350,8 +398,10 @@ def execute(action):
             if enabled or action=='start':model_recovery.recover_pending()
         values = configuration()
         if action == 'start':
+            import stop_guard
             if not read_json('backend-preflight.json', {}).get('passed'):
                 raise RuntimeError('GPU and TOPLOC checks must pass first.')
+            stop_guard.clear()
             persist('admission-control.json', {'enabled': True, 'address': read_json('public-account.json', {}).get('address'), 'updated_at': utc()})
             # Apply an already-qualified queued choice during an operator-created
             # quiet restart window; never stop a running Mode-A worker for it.
@@ -376,23 +426,22 @@ def execute(action):
                   'Backend ready; current chain confirmation is pending. Automatic worker startup will be checked again.' if chain is None else
                   'Backend ready. Worker startup awaits registration and fee funding.', ok=True)
         elif action == 'stop':
+            import stop_guard
             persist('admission-control.json', {'enabled': False, 'updated_at': utc()})
             phase('Checking open testnet commitments')
-            chain = control_chain_read()
-            if not chain or any(chain.get(k)!=0 for k in ('obligations','activeReservations','forwardChannels')):
-                raise RuntimeError('Stop blocked: open or unconfirmed compute channels. Complete them and check again.')
+            stop_guard.prepare(values,phase)
             stop_containers()
             phase('Miner stopped; releasing unused WSL file cache')
             released = release_idle_memory()
             persist('memory-release.json', {'checked_at': utc(), 'released': released})
-            detail = (' WSL file cache released.' if released else
+            detail = (' WSL-Dateicache freigegeben.' if released else
                       ' WSL memory release unconfirmed.' if released is False else '')
             phase('Miner stopped.' + detail + ' Unanswered calibration jobs can affect admission.', ok=True)
         elif action in ('model-auto-on','model-auto-off'):
             import model_strategy
             model_strategy.set_enabled(action=='model-auto-on')
             phase('Model automation enabled; checking safe conditions.' if action=='model-auto-on'
-                  else 'Model automation disabled.',ok=True)
+                  else 'Automatic model selection disabled.',ok=True)
         elif action == 'model-switch-best':
             import model_switch
             model_switch.perform()
@@ -467,11 +516,11 @@ def execute(action):
 
 def submit(action):
     if action not in ('start', 'stop', 'sponsor','model-auto-on','model-auto-off','model-switch-best','model-recover'):
-        return {'ok': False, 'error': 'Unknown testnet action'}, 400
+        return {'ok': False, 'error': 'Unbekannte Testnet-Aktion'}, 400
     if not (ROOT / 'miner.env').is_file():
         return {'ok': False, 'error': 'Testnet miner not configured yet'}, 409
     if not LOCK.acquire(blocking=False):
         return {'ok': False, 'error': 'A miner action is already running'}, 409
-    phase('Action accepted', action=action, running=True, ok=None)
+    phase('Aktion angenommen', action=action, running=True, ok=None)
     threading.Thread(target=execute, args=(action,), daemon=True).start()
     return {'ok': True, 'operation': dict(OPERATION)}, 202

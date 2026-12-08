@@ -1,5 +1,13 @@
 # Publication snapshots
 
+## 8 December 2026
+
+- The English dashboard groups activity by session and displays backend-only calls separately. The preview loads request and response text on demand from an authenticated, bounded, in-memory cache.
+- Order progress shows admission decisions, inference evidence, finalized settlement and buyer refunds. Fee totals use finalized events for transactions signed by the miner, including failed calls. Earned vouchers and current holdings have separate totals.
+- The reviewed worker fee policy adds budget, reserve, remaining-duration and trial checks. The version-pinned worker overlay verifies the SHA-256 of both the upstream and patched bundle.
+- The reviewed Qwen3-4B BF16 backend supports 3 GB explicit-copy CPU weight offload and aborts a disconnected client's scheduled inference. The qualification evidence includes the full context, tokenizer replay and the runtime hashes.
+- The README adds six screenshots from the synthetic preview and explains profile selection across NVIDIA RTX VRAM tiers.
+
 ## 30 November 2026
 
 - Signer-fence recovery now independently proves an exact successful transaction in finalized canonical history before using the worker's authenticated durable reconciliation endpoint. Identity approval, private fence digest, call, nonce, validity interval and scoped dispatch outcome are checked; unknown and failed outcomes stay fenced. Recovery archives the worker's original record without replaying transactions or restarting the miner.

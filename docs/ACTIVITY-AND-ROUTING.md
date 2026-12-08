@@ -14,6 +14,14 @@ These figures describe different evidence. Compare their time windows and freshn
 
 For example, a synthetic snapshot can show 80 gateway price sources and 39 paid miners over 24 hours. Both numbers can be correct: the first describes the catalog, while the second describes observed settlements. The fee scenario separately uses the larger of these counts as its supply estimate; it does not change the displayed gateway count. The buyer/paid-miner caption always uses the 24-hour window, including when the main table is switched to one hour.
 
+## Following a request
+
+The activity view groups authenticated turn and checkpoint receipts, finalized payment and fee records, and captured backend calls by verified session ID. A backend call without a matching ID stays visible as its own entry. If evidence for the same ID arrives at a later refresh, the view can group it then. It never uses timestamp proximity or a matching token count to assign a backend call to a session.
+
+Open an entry to view available request and response text. The backend keeps redacted previews in memory for up to 24 hours under a fixed storage limit. A restart clears the content. A timeout refund returns escrow to the buyer. Any chain fees already charged to the miner still count as expenses.
+
+In the reviewed backend variant, an HTTP disconnect cancels that request at the next inference scheduler boundary. Earlier gateway, buyer or transport events can all result in the HTTP client leaving. The backend receipt alone identifies the disconnect and cannot identify who initiated it. Subsequent requests still use the same backend.
+
 ## Diagnosing no new turns
 
 1. Check lifetime turns and their timestamps alongside the calendar buckets. A Monday week total starts at zero; restarting a backend also resets its process-local request counter. Persistent worker history is separate.

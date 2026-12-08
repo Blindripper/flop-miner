@@ -1,0 +1,331 @@
+{
+  "base_sha256": "177a1298458a241db21296f1d9e2715262c74369148d9e09df9554eb55ab5286",
+  "result_sha256": "3f9ce84aadbd88cad6b7f93308a75bc07b8c0a32bf545bd2056c71ab7d3f80e5",
+  "edits": [
+    {
+      "offset": 6,
+      "remove": 0,
+      "insert": " {createFeeGuard as __createFeeGuard} from './fee-guard.mjs';\r\nif(process.env.FLOP_IMAGE_VERSION!=='0.1.603'||process.env.FLOP_IMAGE_REVISION!=='19fe1c64d27d04671df95cc3c7845bca504da9bd')throw Error('Fee guard must be rebased for this worker release');\r\nlet __feeGuard;\r\nimport"
+    },
+    {
+      "offset": 787048,
+      "remove": 0,
+      "insert": " __blocked=await __feeGuard.offer();if(__blocked)return{blocked:\"fee policy: \"+__blocked};let"
+    },
+    {
+      "offset": 787394,
+      "remove": 0,
+      "insert": " __cost=await __feeGuard.status();let"
+    },
+    {
+      "offset": 787397,
+      "remove": 0,
+      "insert": "{...("
+    },
+    {
+      "offset": 787406,
+      "remove": 0,
+      "insert": "),maxTurns:__cost.max_new_turns}"
+    },
+    {
+      "offset": 787450,
+      "remove": 1,
+      "insert": "__configuredEscrow"
+    },
+    {
+      "offset": 787497,
+      "remove": 0,
+      "insert": "__policyEscrow=BigInt(__cost.min_escrow_raw),l=__configuredEscrow>__policyEscrow?__configuredEscrow:__policyEscrow,"
+    },
+    {
+      "offset": 787499,
+      "remove": 0,
+      "insert": "__feeGuard.offerDuration("
+    },
+    {
+      "offset": 787633,
+      "remove": 0,
+      "insert": ",c.maxTurns)"
+    },
+    {
+      "offset": 788149,
+      "remove": 0,
+      "insert": "(__feeGuard.offered(f.expiry),"
+    },
+    {
+      "offset": 788195,
+      "remove": 0,
+      "insert": ")"
+    },
+    {
+      "offset": 1856244,
+      "remove": 0,
+      "insert": ",__feeIntent"
+    },
+    {
+      "offset": 1856498,
+      "remove": 0,
+      "insert": ",{feeTransaction:typeof __feeIntent===\"function\"?__feeIntent(n):__feeIntent}"
+    },
+    {
+      "offset": 1856883,
+      "remove": 0,
+      "insert": "await __feeGuard.funded(r?.feeTransaction);"
+    },
+    {
+      "offset": 1857050,
+      "remove": 0,
+      "insert": "?.callHash"
+    },
+    {
+      "offset": 1858358,
+      "remove": 0,
+      "insert": ",feeTransaction:e"
+    },
+    {
+      "offset": 1874974,
+      "remove": 0,
+      "insert": ",allowOpen=false"
+    },
+    {
+      "offset": 1875049,
+      "remove": 0,
+      "insert": ",allowOpen"
+    },
+    {
+      "offset": 1875677,
+      "remove": 0,
+      "insert": ",allowOpen=false"
+    },
+    {
+      "offset": 1876277,
+      "remove": 0,
+      "insert": ",allowOpen"
+    },
+    {
+      "offset": 1877093,
+      "remove": 0,
+      "insert": ",allowOpen=false"
+    },
+    {
+      "offset": 1877159,
+      "remove": 0,
+      "insert": "!(allowOpen&&r.state===\"Open\")&&("
+    },
+    {
+      "offset": 1877193,
+      "remove": 0,
+      "insert": ")"
+    },
+    {
+      "offset": 1877227,
+      "remove": 8,
+      "insert": "eligible for repair"
+    },
+    {
+      "offset": 1878194,
+      "remove": 0,
+      "insert": "r.state===\"Open\"?(r.lastAttestedAt+r.maxDuration<=r.bestBlock+XKe?\"channel attestation is stale\":null):"
+    },
+    {
+      "offset": 1878554,
+      "remove": 0,
+      "insert": ",allowOpen"
+    },
+    {
+      "offset": 1878799,
+      "remove": 0,
+      "insert": ",allowOpen"
+    },
+    {
+      "offset": 1879235,
+      "remove": 0,
+      "insert": ",allowOpen"
+    },
+    {
+      "offset": 1879291,
+      "remove": 0,
+      "insert": "s.state!==B.state||Q&&(!U||"
+    },
+    {
+      "offset": 1879380,
+      "remove": 0,
+      "insert": ")"
+    },
+    {
+      "offset": 1879526,
+      "remove": 0,
+      "insert": "if(B.state===\"Open\"&&!await __feeGuard.openRepairWorthwhile(l,n.payable,r))throw new Oo(\"open channel repair no longer has sufficient time or payout\");"
+    },
+    {
+      "offset": 1879930,
+      "remove": 0,
+      "insert": "U?"
+    },
+    {
+      "offset": 1880003,
+      "remove": 0,
+      "insert": ":{finalRoot:n.finalRoot,claimedGn:0n,challengeEnd:0n}"
+    },
+    {
+      "offset": 1880206,
+      "remove": 0,
+      "insert": ",{section:\"computeChannel\",method:\"forceSettle\",args:l}"
+    },
+    {
+      "offset": 1883119,
+      "remove": 0,
+      "insert": ",{section:\"computeChannel\",method:\"finalize\",args:[i]}"
+    },
+    {
+      "offset": 1897550,
+      "remove": 0,
+      "insert": "(F(i)===\"0xf2a08aee12ffc0695999ece482a09fc85dd3d6abed479ea7445533f42cc4da21\"?240000:"
+    },
+    {
+      "offset": 1897553,
+      "remove": 0,
+      "insert": ")"
+    },
+    {
+      "offset": 1902379,
+      "remove": 0,
+      "insert": "async"
+    },
+    {
+      "offset": 1902383,
+      "remove": 0,
+      "insert": "{if(!await __feeGuard.retirementToplocRecorded(E,v.toploc.activationsRoot))return "
+    },
+    {
+      "offset": 1902439,
+      "remove": 0,
+      "insert": "}"
+    },
+    {
+      "offset": 1902664,
+      "remove": 0,
+      "insert": "const id=v.snapshot.channelId;if(!closeRequested(id))t.retirementEvidence.saveRepairRecord(id,\"cooperative-close-requested\",{version:1});"
+    },
+    {
+      "offset": 1902717,
+      "remove": 0,
+      "insert": "||!(t.signerFence?.ready()??true)||[\"RPC_NOT_CURRENT\",\"TRANSACTION_UNCONFIRMED\",\"RETIREMENT_TOPLOC_CONFLICT\"].includes(E?.code)"
+    },
+    {
+      "offset": 1902784,
+      "remove": 0,
+      "insert": ",true"
+    },
+    {
+      "offset": 1902833,
+      "remove": 0,
+      "insert": "__feeGuard.watchSessions(()=>s.size+a.size);\n\nconst closeRequested=id=>!!t.retirementEvidence.loadRepairRecord(id,\"cooperative-close-requested\");\nif(t.retirementEvidence){\n let cursor=0;\n const retries=new Map();\n t6e({tick:async()=>{\n  if(!(t.signerFence?.ready()??true))return;\n  const now=Date.now();\n  const pending=t.retirementEvidence.retiredChannels();\n  const ids=new Set(pending.map(F));\n  for(const key of retries.keys())if(!ids.has(key))retries.delete(key);\n  const due=pending.filter(id=>{\n   const key=F(id);\n   return !c.has(key)&&!A.has(key)&&(retries.get(key)?.next??0)<=now;\n  });\n  if(!due.length)return;\n  if(cursor>=due.length)cursor=0;\n  const batch=due.slice(cursor,cursor+32);\n  if(batch.length<32&&cursor)batch.push(...due.slice(0,Math.min(cursor,32-batch.length)));\n  cursor=(cursor+batch.length)%due.length;\n  const eligible=await __feeGuard.pendingRetirements(batch,closeRequested);\n  for(const id of eligible){\n   if(!(t.signerFence?.ready()??true))break;\n   const key=F(id);\n   if(c.has(key)||A.has(key)||t.retirementEvidence.loadRepairRecord(id,\"cooperative-close-retry-blocked\"))continue;\n   // A submitted repair owns the channel until its finalized outcome is known.\n   const repair=t.retirementEvidence.loadRepairRecord(id,\"repair-outcome\");\n   if(t.retirementEvidence.loadRepairRecord(id,\"repair-intent\")&&(!repair||repair.kind===\"posted\"))continue;\n   c.add(key);\n   try{\n    const sealed=await t.retirementEvidence.loadRetirement(id);\n    if(!sealed)continue;\n    const result=closeRequested(id)?await Q(sealed):await U(sealed);\n    if(D(result)){\n     retries.delete(key);\n     s.delete(key);u.delete(key);p.delete(key);a.delete(key);\n     console.log(`  [session] settle cooperative tx=${result.txHash} gn=${result.aggregateGn} minerPaid=${result.minerPaid}`);\n    }\n   }catch(error){\n    const reason=error?.code??error?.name??\"Error\";\n    if(reason===\"TRANSACTION_FINALIZED_FAILED\"||reason===\"RETIREMENT_TOPLOC_CONFLICT\"){\n     t.retirementEvidence.saveRepairRecord(id,\"cooperative-close-retry-blocked\",{reason});\n     console.warn(JSON.stringify({event:\"settlement_retry_blocked\",channelId:key,reason}));\n     continue;\n    }\n    const delayMs=Math.min(120000,2*(retries.get(key)?.delayMs??7500));\n    retries.set(key,{delayMs,next:Date.now()+delayMs});\n    console.info(JSON.stringify({event:\"settlement_retry_pending\",channelId:key,reason,delayMs}));\n   }finally{c.delete(key);}\n  }\n }},15000);\n}\n"
+    },
+    {
+      "offset": 1903942,
+      "remove": 0,
+      "insert": " __feeGuard.ready())&&(await"
+    },
+    {
+      "offset": 1904162,
+      "remove": 0,
+      "insert": "\"GET\"&&Y===\"/healthz\")return h(200,{alive:true});if(v.method===\"GET\"&&Y===\"/session/terms\")return h(200,__feeGuard.publicTerms(await __feeGuard.status()));if(v.method==="
+    },
+    {
+      "offset": 1904550,
+      "remove": 0,
+      "insert": "stop_drain:__feeGuard.stopSnapshot(),settlementRetry:1,"
+    },
+    {
+      "offset": 1908449,
+      "remove": 0,
+      "insert": " __feeGuard.admit(ce),await"
+    },
+    {
+      "offset": 1920067,
+      "remove": 0,
+      "insert": "?.code===\"FEE_POLICY\"?Y.status:Y"
+    },
+    {
+      "offset": 1920132,
+      "remove": 0,
+      "insert": "Y?.code===\"FEE_POLICY\"?{...Y.terms,error:Y.reason,reason:Y.reason,message:\"Projected full-budget chain-fee coverage policy\"}:"
+    },
+    {
+      "offset": 1945614,
+      "remove": 0,
+      "insert": ",i=>i.method===\"topUpSelfStake\"?undefined:{section:\"hwCalibration\",method:i.method,args:[...i.args]}"
+    },
+    {
+      "offset": 1962941,
+      "remove": 0,
+      "insert": ",queueRows=[]"
+    },
+    {
+      "offset": 1963040,
+      "remove": 0,
+      "insert": "if("
+    },
+    {
+      "offset": 1963041,
+      "remove": 1,
+      "insert": "){"
+    },
+    {
+      "offset": 1963051,
+      "remove": 0,
+      "insert": ";const channel=p[B].unwrap();queueRows.push({id"
+    },
+    {
+      "offset": 1963052,
+      "remove": 0,
+      "insert": "\"0x\"+b,model:channel.modelHash.toHex(),turns:Number(channel.sla.maxTurns.toString()),escrow:BigInt(channel.escrow.toString())})}else "
+    },
+    {
+      "offset": 1963075,
+      "remove": 0,
+      "insert": "__feeGuard.observeQueue(A,n.cursor===A,queueRows);"
+    },
+    {
+      "offset": 1964143,
+      "remove": 0,
+      "insert": "let __capacity=await qg(t.api,t.minerAddress,Q);if(!__capacity?.fits||__capacity.rate<=0n||__capacity.free<__capacity.rate){let __hold=Error(\"capacity_fully_reserved\");__hold.code=\"FEE_POLICY\";throw __hold}await __feeGuard.forceAck(B);"
+    },
+    {
+      "offset": 1964181,
+      "remove": 0,
+      "insert": ";__feeGuard.acknowledged(B)"
+    },
+    {
+      "offset": 1964219,
+      "remove": 0,
+      "insert": "{if(B?.code!==\"FEE_POLICY\")"
+    },
+    {
+      "offset": 1964233,
+      "remove": 0,
+      "insert": "}"
+    },
+    {
+      "offset": 2063782,
+      "remove": 0,
+      "insert": "__feeGuard=__createFeeGuard({api:b,address:f.address,model:t.modelHash,enclaveKey:F(d.publicKey),maxTurns:Number(process.env.SESSION_OFFER_MAX_TURNS??4)});await __feeGuard.status();"
+    },
+    {
+      "offset": 2064932,
+      "remove": 0,
+      "insert": "setInterval(()=>void __feeGuard.closeExpired(id=>j.submit(\"computeChannel\",\"timeout\",[id]),()=>j.ready()),30000).unref();"
+    },
+    {
+      "offset": 2065128,
+      "remove": 0,
+      "insert": "&&(await __feeGuard.ackLaneReady())"
+    },
+    {
+      "offset": 2066321,
+      "remove": 0,
+      "insert": ";__feeGuard.acknowledged(Iu(E))"
+    }
+  ]
+}

@@ -1,6 +1,7 @@
-"""Reconcile only an exactly proven successful signed attempt; never replay work."""
+"""Reconcile an exactly proven terminal signed attempt; never replay work."""
 import hashlib
 import json
+from pathlib import Path
 import re
 import subprocess
 import time
@@ -9,7 +10,8 @@ import miner_runtime as runtime
 WORKER = 'flop-testnet-01-worker-1'
 HEX = re.compile(r'^0x[0-9a-f]{64}$')
 DIGEST = re.compile(r'^[0-9a-f]{64}$')
-DETAIL = 'Signer fenced – transaction reconciliation required.'
+DETAIL = 'Signer fenced. Transaction reconciliation required.'
+SOURCE = Path(__file__).resolve().parent
 READ_FENCE = r"""const fs=require('fs');
 const root='/data/audit-evidence',prefix=process.argv[1]+'-';
 const paths=fs.readdirSync(root).filter(n=>n.startsWith(prefix)&&n.endsWith('.signer-fence.json'));
@@ -26,12 +28,6 @@ def note(state, detail, **fields):
     if any(previous.get(k) != result.get(k) for k in ('state', 'detail', 'fence_sha256')):
         print(json.dumps(result, ensure_ascii=False), flush=True)
     return result
-
-
-def approved():
-    control = runtime.read_json('admission-control.json', {})
-    address = runtime.read_json('public-account.json', {}).get('address')
-    return control.get('enabled') is True and bool(address) and control.get('address') == address
 
 
 def read_attempt(digest, values):
@@ -55,8 +51,7 @@ def read_attempt(digest, values):
     address = runtime.read_json('public-account.json', {}).get('address')
     if not isinstance(address, str) or not address:
         raise ValueError('missing public identity')
-    # Original bytes are used in memory for the digest, never sent to the chain reader or persisted here.
-    # The worker independently verifies its original signed bytes again during POST.
+    # Signed bytes remain on their worker. The worker verifies them again during POST.
     selector = {k: signed[k] for k in ('txHash', 'callHash', 'checkpointHash', 'birth', 'death', 'nonce')}
     selector.update(genesis=runtime.GENESIS, address=address, signerAccountId=attempt['signerAccountId'])
     return attempt['attemptId'], selector
@@ -68,8 +63,8 @@ def prove(selector, values):
         '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
         '--label', 'flop.control=signer-proof', '--label', 'flop.genesis=' + runtime.GENESIS,
         '-e', 'FLOP_READ_RPC=' + runtime.rpc_config.DOCKER_HTTP_RPC,
-        '-v', str(runtime.ROOT / 'rpc-readiness.mjs') + ':/app/rpc-readiness.mjs:ro',
-        '-v', str(runtime.ROOT / 'signer-proof.mjs') + ':/app/signer-proof.mjs:ro',
+        '--mount', 'type=bind,src=' + str(SOURCE / 'rpc-readiness.mjs') + ',dst=/app/rpc-readiness.mjs,readonly',
+        '--mount', 'type=bind,src=' + str(SOURCE / 'signer-proof.mjs') + ',dst=/app/signer-proof.mjs,readonly',
         '--entrypoint', 'node', values['FLOP_CLI'], '/app/signer-proof.mjs'],
         55, input_text=json.dumps(selector))
     if result.returncode:
@@ -100,36 +95,43 @@ def attempt_recovery(curl_json, values):
     try:
         attempt_id, selector = read_attempt(digest, values)
         proof = prove(selector, values)
-        if proof.get('outcome') != 'finalized_success':
+        outcome = proof.get('outcome')
+        expired = (outcome == 'not_found' and proof.get('scanComplete') is True
+                   and int(proof.get('finalizedBlock', -1)) >= int(selector['death']))
+        if outcome not in ('finalized_success', 'finalized_failure') and not expired:
             return note('manual_review', DETAIL + ' No successful outcome proven; signer remains fenced.',
                         fence_sha256=digest, retry_at=time.time()+300)
         block_hash = proof.get('blockHash')
-        if not isinstance(block_hash, str) or not HEX.fullmatch(block_hash):
+        if not expired and (not isinstance(block_hash, str) or not HEX.fullmatch(block_hash)):
             raise ValueError('invalid proof block')
         # A concurrent operation or changed marker invalidates this exact request.
-        if not approved() or runtime.read_json('public-account.json', {}).get('address') != selector['address']:
+        if runtime.read_json('admission-control.json', {}).get('enabled') is not True:
             return note('paused', 'Transaction reconciliation paused; current identity approval is required.')
         fresh = request('/internal/signer-fence', timeout=5)
         if (not fresh.get('ok') or (fresh.get('data') or {}).get('fenced') is not True
                 or (fresh.get('data') or {}).get('fenceSha256') != digest):
             raise ValueError('fence changed during proof')
-        result = request('/internal/signer-fence', data={'mode':'reconcile',
-            'expectedFenceSha256':digest, 'finalizedBlockHash':block_hash}, timeout=25)
+        payload = {'mode':'reconcile', 'expectedFenceSha256':digest}
+        if not expired:
+            payload['finalizedBlockHash'] = block_hash
+        result = request('/internal/signer-fence', data=payload, timeout=45)
         data = result.get('data') or {}
         resolution = data.get('resolution') or {}
         if (not result.get('ok') or data.get('ok') is not True
-                or resolution.get('outcome') != 'finalized_success'
+                or resolution.get('outcome') != ('expired' if expired else outcome)
                 or resolution.get('txHash') != selector['txHash']
-                or resolution.get('blockHash') != block_hash or resolution.get('attemptId') != attempt_id):
+                or (not expired and resolution.get('blockHash') != block_hash)
+                or (expired and int(resolution.get('finalizedBlock', -1)) < int(selector['death']))
+                or resolution.get('attemptId') != attempt_id):
             raise RuntimeError('worker did not confirm exact recovery')
         final = request('/internal/signer-fence', timeout=5)
         state = final.get('data') or {}
         if (not final.get('ok') or state.get('fenced') is not False
                 or state.get('fenceSha256') == digest):
             raise RuntimeError('unfenced state not confirmed')
-        return note('recovered', 'Successful transaction confirmed at finality; signer released.',
+        return note('recovered', 'Transaction outcome reconciled at finality. Signer released.',
                     fence_sha256=digest, tx_hash=selector['txHash'], block_hash=block_hash,
-                    block=proof.get('block'), outcome='finalized_success')
+                    block=proof.get('block'), outcome='expired' if expired else outcome)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.TimeoutExpired):
         # Never emit raw process output, signed bytes, request headers or exception payloads.
         return note('unconfirmed', DETAIL + ' Proof or release unconfirmed; another check will follow.',
@@ -137,7 +139,7 @@ def attempt_recovery(curl_json, values):
 
 
 def tick(curl_json):
-    if not approved():
+    if runtime.read_json('admission-control.json', {}).get('enabled') is not True:
         return None
     if not runtime.LOCK.acquire(blocking=False):
         return None
@@ -147,7 +149,7 @@ def tick(curl_json):
                 runtime.fcntl.flock(lock, runtime.fcntl.LOCK_EX | runtime.fcntl.LOCK_NB)
             except BlockingIOError:
                 return None
-            if not approved():
+            if runtime.read_json('admission-control.json', {}).get('enabled') is not True:
                 return None
             return attempt_recovery(curl_json, runtime.configuration())
     finally:

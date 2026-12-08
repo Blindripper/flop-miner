@@ -54,7 +54,7 @@ export async function inspect(api,s){
   if(found.length>1)throw Error('Ambiguous inclusion');
   if(found.length){check();return {...base,...found[0]};}
  }
- check();return {...base,outcome:'not_found'};
+ check();return {...base,outcome:'not_found',scanComplete:true};
 }
 
 async function main(){

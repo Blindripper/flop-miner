@@ -2,6 +2,15 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const source=fs.readFileSync(__dirname+'/chain-read.mjs','utf8');
 const body=source.slice(source.indexOf('async function readMinerChannels('),source.indexOf('\nconst timer='));
 const read=vm.runInNewContext(body+';readMinerChannels');
+const stop=fs.readFileSync(__dirname+'/stop-read.mjs','utf8');
+const classify=vm.runInNewContext(stop.slice(stop.indexOf('function classifyChannel('),stop.indexOf('async function inspectChannels('))+';classifyChannel');
+const expired={state:'Open',deadline:30,reserved:false,work:false,dispute:false,forward:false};
+assert.equal(classify(expired,31),'expired_without_work');
+assert.equal(classify(expired,30),'live');
+assert.equal(classify({...expired,state:'PendingAck'},31),'expired_without_work');
+assert.equal(classify({...expired,state:'Settling'},31),'work');
+for(const [field,reason] of [['reserved','reservation'],['work','work'],['dispute','dispute'],['forward','forward']])
+ assert.equal(classify({...expired,[field]:true},31),reason);
 const entry=(n,info)=>[{toHex:()=>`0x${n.toString(16).padStart(12,'0')}`,args:[{toString:()=>`channel-${n}`}]},{toJSON:()=>info}];
 (async()=>{
  let concurrent=0,max=0,calls=0;
